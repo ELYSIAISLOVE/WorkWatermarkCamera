@@ -1,79 +1,59 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  设计令牌 · 颜色（规范 §3.2）
+  浅色为默认值，深色见 values-night/colors.xml；两套主题只换取值，不换语义。
+  规则：主色做文字或图标时只能用 primary_text；叠在实时画面上的浮层固定用 overlay_*。
+-->
 <resources>
-    <!-- Primary brand color -->
-    <color name="color_primary">#2B6AFF</color>
-    <color name="color_primary_dark">#1E5AEE</color>
-    <color name="color_primary_light">#5B8FFF</color>
+    <!-- 背景 / 表面 -->
+    <color name="bg">#F6F7F9</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="surface_raised">#FFFFFF</color>
+    <color name="surface_variant">#EEF0F4</color>
+    <color name="outline">#D8DCE3</color>
 
-    <!-- Glassmorphism (毛玻璃) base colors -->
-    <color name="glass_background">#99000000</color>
-    <color name="glass_border">#66FFFFFF</color>
-    <color name="glass_text_primary">#FFFFFF</color>
-    <color name="glass_text_secondary">#CCFFFFFF</color>
+    <!-- 文字 -->
+    <color name="on_surface">#14171C</color>
+    <color name="on_surface_var">#5B6472</color>
+    <!-- on_surface 38% -->
+    <color name="on_surface_dis">#6114171C</color>
 
-    <!-- Watermark template colors -->
-    <color name="watermark_blue">#2B6AFF</color>
-    <color name="watermark_orange">#FF8C42</color>
-    <color name="watermark_green">#52C41A</color>
-    <color name="watermark_gray">#595959</color>
+    <!-- 主色 -->
+    <color name="primary">#2B6AFF</color>
+    <color name="on_primary">#FFFFFF</color>
+    <color name="primary_text">#1F57E0</color>
+    <color name="primary_container">#E6EEFF</color>
 
-    <!-- Status colors -->
-    <color name="success">#52C41A</color>
-    <color name="warning">#FAAD14</color>
-    <color name="error">#FF4D4F</color>
+    <!-- 状态 -->
+    <color name="success">#17803A</color>
+    <color name="warning">#9A5B00</color>
+    <color name="error">#D1313A</color>
 
-    <!-- Background colors -->
-    <color name="black">#000000</color>
+    <!-- 交互层 -->
+    <color name="scrim">#66000000</color>
+
+    <!-- 叠在实时画面上的浮层（两个主题相同） -->
+    <color name="overlay_bg">#8C000000</color>
+    <color name="overlay_on">#FFFFFF</color>
+    <color name="overlay_on_50">#80FFFFFF</color>
+    <!-- 变焦楔形控件（自定义绘制，规范 R-04 要求也走令牌）：深色叠层上用，不随主题变化 -->
+    <color name="zoom_wedge_track">#44000000</color>
+    <color name="zoom_wedge_stroke">#66FFFFFF</color>
+    <color name="zoom_wedge_thumb">#FFFFFF</color>
+    <color name="zoom_wedge_fill_low">#4CAF50</color>
+    <color name="zoom_wedge_fill_mid">#8BC34A</color>
+    <color name="zoom_wedge_fill_high">#FFC107</color>
+    <color name="overlay_outline">#33FFFFFF</color>
+    <color name="focus_accent">#FFD700</color>
+
+    <!-- 水印预览卡底（模拟照片，不随主题变化） -->
+    <color name="watermark_preview_start">#9EABB8</color>
+    <color name="watermark_preview_end">#5B6570</color>
+
+    <!-- 常驻提示条 -->
+
+    <!-- 基础工具色 -->
     <color name="white">#FFFFFF</color>
+    <color name="black">#000000</color>
     <color name="transparent">#00000000</color>
-
-    <!-- Overlay colors -->
-    <color name="overlay_dark">#80000000</color>
-    <color name="overlay_black">#CC000000</color>
-
-    <!-- ===== 语义色（浅色主题默认值，深色见 values-night/colors.xml）=====
-         主题问题的根因是此前所有背景与文字色都硬编码成黑/白，
-         DayNight 切换时界面颜色完全不变。现在统一走语义色。 -->
-    <color name="app_background">#FFF5F7FA</color>
-    <color name="app_surface">#FFFFFFFF</color>
-    <color name="app_surface_alt">#FFEEF1F5</color>
-    <color name="app_on_surface">#FF111418</color>
-    <color name="app_on_surface_secondary">#FF5A6472</color>
-    <color name="app_divider">#FFE6E9EE</color>
-
-    <!-- 相机取景区固定深色（相机类应用惯例，不随主题翻转） -->
-    <color name="camera_background">#FF101010</color>
-    <color name="camera_surface">#FF1A1A1A</color>
-
-    <!-- 权限常驻提示条（警示用，仍随 DayNight 切换取值） -->
-    <color name="warning_container">#FFFFF3E0</color>
-    <color name="on_warning_container">#FF8A4B00</color>
-
-    <!-- ===== 相机页固定深色语义组 =====
-         相机取景区与照片查看始终深色，不随 DayNight 翻转（规范 §7）；
-         因此这些色值只在 values/ 定义，values-night 不覆盖。 -->
-    <color name="camera_on_surface">#FFFFFFFF</color>
-    <color name="camera_on_surface_secondary">#FFCCCCCC</color>
-    <color name="camera_on_surface_tertiary">#FFAAAAAA</color>
-    <color name="camera_on_primary">#FF111111</color>
-    <color name="camera_scrim_strong">#99000000</color>
-    <color name="camera_scrim_medium">#66000000</color>
-    <color name="camera_scrim_weak">#22000000</color>
-    <color name="camera_sheet">#E6121212</color>
-    <color name="camera_chip">#FF3A3A3A</color>
-    <color name="camera_queue_slot">#33FFFFFF</color>
-    <color name="camera_surface_white">#FFFFFFFF</color>
-    <color name="camera_viewer_background">#FF000000</color>
-    <color name="camera_viewer_bar">#EE111111</color>
-    <color name="camera_chip_pressed">#40FFFFFF</color>
-    <color name="camera_chip_dark">#FF2A2A2A</color>
-    <color name="camera_bar">#F21A1A1A</color>
-    <color name="camera_bar_solid">#F2000000</color>
-    <color name="camera_top_bar">#E6000000</color>
-    <color name="camera_hairline">#33FFFFFF</color>
-    <color name="camera_hairline_strong">#55FFFFFF</color>
-    <color name="camera_hairline_soft">#44FFFFFF</color>
-    <color name="camera_glass_fill">#66222222</color>
-    <color name="camera_surface_white_glass">#E6FFFFFF</color>
-    <color name="focus_accent">#FFFFD700</color>
 </resources>

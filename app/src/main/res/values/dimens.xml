@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  设计令牌 · 尺寸（规范 §3.4 / §20.1）
+  布局与代码一律引用这里，不写字面量。例外：0dp、1dp 分割线。
+-->
+<resources>
+    <!-- 间距：4 / 8 / 12 / 16 / 24 / 32 -->
+    <dimen name="space_1">4dp</dimen>
+    <dimen name="space_2">8dp</dimen>
+    <dimen name="space_3">12dp</dimen>
+    <dimen name="space_4">16dp</dimen>
+    <dimen name="space_6">24dp</dimen>
+    <dimen name="space_8">32dp</dimen>
+    <dimen name="page_margin">16dp</dimen>
+    <dimen name="divider">1dp</dimen>
+
+    <!-- 圆角 -->
+    <dimen name="radius_small">8dp</dimen>
+    <dimen name="radius_medium">12dp</dimen>
+    <dimen name="radius_large">20dp</dimen>
+    <dimen name="radius_full">100dp</dimen>
+
+    <!-- 触控与图标 -->
+    <dimen name="touch_target">48dp</dimen>
+    <dimen name="icon_20">20dp</dimen>
+    <dimen name="icon_24">24dp</dimen>
+    <dimen name="icon_28">28dp</dimen>
+    <dimen name="icon_badge_16">16dp</dimen>
+    <dimen name="dot_8">8dp</dimen>
+
+    <!-- 顶栏 / 状态胶囊 -->
+    <dimen name="top_bar_height">56dp</dimen>
+    <dimen name="status_capsule_height">32dp</dimen>
+    <!-- 胶囊/芯片的触摸内缩：视图一律 48dp，视觉仍按上面各档尺寸（规范 §4.3） -->
+    <dimen name="capsule_touch_inset">8dp</dimen>
+    <dimen name="chip_touch_inset">6dp</dimen>
+    <dimen name="status_capsule_max_width">200dp</dimen>
+    <dimen name="status_strip_height">28dp</dimen>
+
+    <!-- 相机页 -->
+    <dimen name="template_strip_height">56dp</dimen>
+    <dimen name="template_strip_compact">48dp</dimen>
+    <dimen name="template_chip_height">36dp</dimen>
+    <dimen name="template_chip_pad_h">16dp</dimen>
+    <dimen name="template_edit_size">40dp</dimen>
+    <dimen name="template_more_min_width">56dp</dimen>
+    <dimen name="capture_row_height">96dp</dimen>
+    <dimen name="capture_row_compact">88dp</dimen>
+    <dimen name="shutter_touch">88dp</dimen>
+    <dimen name="shutter_ring">72dp</dimen>
+    <dimen name="shutter_inner">56dp</dimen>
+    <dimen name="thumb_size">56dp</dimen>
+    <dimen name="thumb_radius">12dp</dimen>
+    <dimen name="camera_switch_size">48dp</dimen>
+    <dimen name="zoom_chip_selected">40dp</dimen>
+    <dimen name="zoom_chip">32dp</dimen>
+    <dimen name="zoom_chip_touch">48dp</dimen>
+    <dimen name="zoom_chip_inset">8dp</dimen>
+    <dimen name="zoom_chip_selected_inset">4dp</dimen>
+    <dimen name="zoom_row_height">48dp</dimen>
+    <dimen name="snap_dot">6dp</dimen>
+    <dimen name="snap_radius">16dp</dimen>
+    <dimen name="watermark_edge_margin">12dp</dimen>
+    <dimen name="watermark_bottom_margin">60dp</dimen>
+    <dimen name="focus_frame">72dp</dimen>
+    <dimen name="focus_stroke">1.5dp</dimen>
+    <dimen name="exposure_slider_length">120dp</dimen>
+    <dimen name="exposure_slider_width">32dp</dimen>
+    <dimen name="hint_bubble_max_width">240dp</dimen>
+    <dimen name="camera_guide_icon">96dp</dimen>
+    <dimen name="template_land_strip_width">56dp</dimen>
+    <dimen name="land_control_width">104dp</dimen>
+    <dimen name="shutter_ring_stroke">4dp</dimen>
+
+    <!-- 水印面板 -->
+    <dimen name="sheet_handle_width">32dp</dimen>
+    <dimen name="sheet_handle_height">4dp</dimen>
+    <dimen name="sheet_preview_height">132dp</dimen>
+    <dimen name="sheet_max_width">640dp</dimen>
+    <dimen name="field_row_height">56dp</dimen>
+    <dimen name="tab_height">48dp</dimen>
+    <dimen name="tab_indicator_height">2dp</dimen>
+    <dimen name="style_card_width">76dp</dimen>
+    <dimen name="style_card_height">56dp</dimen>
+    <dimen name="position_cell">56dp</dimen>
+    <dimen name="template_grid_card_height">120dp</dimen>
+    <dimen name="status_detail_row_min">40dp</dimen>
+
+    <!-- 相册 -->
+    <dimen name="gallery_cell_target">110dp</dimen>
+    <dimen name="gallery_gap">2dp</dimen>
+    <dimen name="gallery_header_height">40dp</dimen>
+    <dimen name="gallery_multi_bar">56dp</dimen>
+    <dimen name="gallery_index_badge">24dp</dimen>
+    <dimen name="gallery_empty_icon">96dp</dimen>
+    <dimen name="gallery_fastscroll_width">32dp</dimen>
+
+    <!-- 照片查看 -->
+    <dimen name="viewer_bar_height">56dp</dimen>
+    <dimen name="viewer_action_icon">24dp</dimen>
+    <dimen name="viewer_result_card_pad">16dp</dimen>
+    <dimen name="viewer_info_pad">16dp</dimen>
+    <dimen name="pull_dismiss_threshold">120dp</dimen>
+
+    <!-- 拼图 -->
+    <dimen name="collage_bar">64dp</dimen>
+    <dimen name="collage_template_bar">72dp</dimen>
+    <dimen name="collage_thumb">56dp</dimen>
+    <dimen name="collage_slider_row">56dp</dimen>
+
+    <!-- 设置 -->
+    <dimen name="settings_row_min">56dp</dimen>
+    <!-- 分段按钮：视觉高度即触控高度，须满足规范「触控热区 ≥48dp」 -->
+    <dimen name="settings_segment_height">48dp</dimen>
+    <dimen name="settings_group_gap">24dp</dimen>
+
+    <!-- 权限引导 -->
+    <dimen name="intro_icon_bg">40dp</dimen>
+    <dimen name="intro_card_pad">16dp</dimen>
+    <dimen name="intro_button_height">48dp</dimen>
+    <dimen name="intro_card_gap">12dp</dimen>
+
+    <!-- 图标按钮内边距（图标 24 + 12*2 = 48） -->
+    <dimen name="icon_button_padding">12dp</dimen>
+    <dimen name="overlay_label_text">12sp</dimen>
+    <dimen name="zoom_wedge_width">64dp</dimen>
+    <dimen name="zoom_wedge_height">260dp</dimen>
+    <dimen name="zoom_wedge_margin">20dp</dimen>
+    <dimen name="zoom_wedge_pad">4dp</dimen>
+    <dimen name="zoom_wedge_stroke">2dp</dimen>
+    <dimen name="zoom_wedge_thumb_stroke">3dp</dimen>
+    <dimen name="zoom_wedge_thumb_gap">4dp</dimen>
+    <dimen name="zoom_wedge_thumb_dot">5dp</dimen>
+    <dimen name="zoom_wedge_text">12sp</dimen>
+    <dimen name="zoom_wedge_text_baseline">14dp</dimen>
+    <dimen name="gallery_corner_radius">8dp</dimen>
+</resources>

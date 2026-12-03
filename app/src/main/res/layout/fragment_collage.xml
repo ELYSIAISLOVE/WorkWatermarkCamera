@@ -1,258 +1,214 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- 拼图（规范 §8）：预览 ≥55% 高度，模板横滑条，间距/圆角滑杆，底部主操作 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/collageRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/app_background"
-    android:clipToPadding="false"
-    android:fitsSystemWindows="true"
-    android:orientation="vertical">
+    android:background="@null">
 
-    <!-- 预览区 -->
-    <FrameLayout
-        android:id="@+id/previewContainer"
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1">
+        android:layout_height="match_parent"
+        android:orientation="vertical">
 
-        <ImageView
-            android:id="@+id/ivPreview"
+        <FrameLayout
+            android:id="@+id/collageTopBar"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:background="@color/app_surface"
-            android:contentDescription="@string/collage_title"
-            android:scaleType="fitCenter" />
+            android:layout_height="wrap_content">
 
-        <TextView
-            android:id="@+id/tvEmptyHint"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:text="@string/collage_empty_hint"
-            android:textColor="@color/app_on_surface_secondary"
-            android:textSize="16sp" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/top_bar_height"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/space_1"
+                android:paddingEnd="@dimen/space_1">
 
-        <ProgressBar
-            android:id="@+id/progressBar"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:visibility="gone" />
-    </FrameLayout>
+                <ImageButton
+                    android:id="@+id/btnCollageBack"
+                    style="@style/Widget.WM.IconButton"
+                    android:contentDescription="@string/action_back"
+                    android:src="@drawable/ic_ui_back" />
 
-    <!-- 状态 -->
-    <TextView
-        android:id="@+id/tvHint"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingStart="16dp"
-        android:paddingTop="8dp"
-        android:paddingEnd="16dp"
-        android:paddingBottom="4dp"
-        android:text="已选 0 张"
-        android:textColor="@color/app_on_surface_secondary"
-        android:textSize="12sp" />
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_1"
+                    android:layout_weight="1"
+                    android:text="@string/collage_title"
+                    android:textAppearance="@style/TextAppearance.WM.Title" />
 
-    <!-- 调节项：横向滑动一行（规范 §6） -->
-    <HorizontalScrollView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingStart="12dp"
-        android:paddingEnd="12dp"
-        android:scrollbars="none">
+                <ImageButton
+                    android:id="@+id/btnCollageUndo"
+                    style="@style/Widget.WM.IconButton"
+                    android:contentDescription="@string/collage_undo"
+                    android:src="@drawable/ic_ui_undo" />
+
+                <ImageButton
+                    android:id="@+id/btnCollageRedo"
+                    style="@style/Widget.WM.IconButton"
+                    android:contentDescription="@string/collage_redo"
+                    android:src="@drawable/ic_ui_redo"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <FrameLayout
+            android:id="@+id/collagePreviewContainer"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginStart="@dimen/page_margin"
+            android:layout_marginEnd="@dimen/page_margin"
+            android:layout_weight="1"
+            android:background="@drawable/bg_card"
+            android:minHeight="@dimen/collage_thumb">
+
+            <com.watermark.camera.ui.collage.CollagePreviewView
+                android:id="@+id/ivCollagePreview"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@string/collage_preview_desc" />
+
+            <TextView
+                android:id="@+id/tvCollageEmpty"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:gravity="center"
+                android:text="@string/collage_empty_hint"
+                android:textAppearance="@style/TextAppearance.WM.Secondary" />
+
+            <ProgressBar
+                android:id="@+id/collageProgress"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:indeterminateTint="@color/primary"
+                android:visibility="gone" />
+        </FrameLayout>
+
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/collage_template_bar"
+            android:layout_marginTop="@dimen/space_2"
+            android:clipToPadding="false"
+            android:paddingStart="@dimen/page_margin"
+            android:paddingEnd="@dimen/page_margin"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/collageTemplateRow"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:gravity="center_vertical"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
 
         <LinearLayout
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/collage_slider_row"
             android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <Button
-                android:id="@+id/tplVertical"
-                android:layout_width="wrap_content"
-                android:layout_height="48dp"
-                android:layout_marginEnd="6dp"
-                android:text="@string/collage_template_long"
-                android:textSize="12sp" />
-
-            <Button
-                android:id="@+id/tplGrid2"
-                android:layout_width="wrap_content"
-                android:layout_height="48dp"
-                android:layout_marginEnd="6dp"
-                android:text="@string/collage_template_2"
-                android:textSize="12sp" />
-
-            <Button
-                android:id="@+id/tplGrid4"
-                android:layout_width="wrap_content"
-                android:layout_height="48dp"
-                android:layout_marginEnd="6dp"
-                android:text="@string/collage_template_4"
-                android:textSize="12sp" />
-
-            <Button
-                android:id="@+id/tplGrid9"
-                android:layout_width="wrap_content"
-                android:layout_height="48dp"
-                android:layout_marginEnd="16dp"
-                android:text="@string/collage_template_9"
-                android:textSize="12sp" />
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/page_margin"
+            android:paddingEnd="@dimen/page_margin">
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/collage_spacing"
-                android:textColor="@color/app_on_surface_secondary"
-                android:textSize="12sp" />
+                android:textAppearance="@style/TextAppearance.WM.Secondary" />
 
-            <SeekBar
-                android:id="@+id/seekSpacing"
-                android:layout_width="120dp"
+            <com.google.android.material.slider.Slider
+                android:id="@+id/sliderCollageSpacing"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:layout_marginEnd="6dp"
-                android:max="40" />
+                android:layout_marginStart="@dimen/space_2"
+                android:layout_marginEnd="@dimen/space_2"
+                android:layout_weight="1"
+                android:valueFrom="0"
+                android:valueTo="60"
+                android:stepSize="1" />
 
             <TextView
-                android:id="@+id/tvSpacing"
-                android:layout_width="40dp"
+                android:id="@+id/tvCollageSpacing"
+                android:layout_width="@dimen/thumb_size"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="12dp"
-                android:text="0"
-                android:textColor="@color/app_on_surface_secondary"
-                android:textSize="12sp" />
+                android:gravity="end"
+                android:textAppearance="@style/TextAppearance.WM.Caption.Tabular"
+                tools:text="12" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/collage_slider_row"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/page_margin"
+            android:paddingEnd="@dimen/page_margin">
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/collage_radius"
-                android:textColor="@color/app_on_surface_secondary"
-                android:textSize="12sp" />
+                android:textAppearance="@style/TextAppearance.WM.Secondary" />
 
-            <SeekBar
-                android:id="@+id/seekRadius"
-                android:layout_width="120dp"
+            <com.google.android.material.slider.Slider
+                android:id="@+id/sliderCollageRadius"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:layout_marginEnd="6dp"
-                android:max="48" />
-
-            <TextView
-                android:id="@+id/tvRadius"
-                android:layout_width="40dp"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="12dp"
-                android:text="0"
-                android:textColor="@color/app_on_surface_secondary"
-                android:textSize="12sp" />
+                android:layout_marginStart="@dimen/space_2"
+                android:layout_marginEnd="@dimen/space_2"
+                android:layout_weight="1"
+                android:valueFrom="0"
+                android:valueTo="64"
+                android:stepSize="1" />
 
             <TextView
-                android:layout_width="wrap_content"
+                android:id="@+id/tvCollageRadius"
+                android:layout_width="@dimen/thumb_size"
                 android:layout_height="wrap_content"
-                android:text="@string/collage_background"
-                android:textColor="@color/app_on_surface_secondary"
-                android:textSize="12sp" />
-
-            <LinearLayout
-                android:id="@+id/bgColorRow"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:orientation="horizontal" />
+                android:gravity="end"
+                android:textAppearance="@style/TextAppearance.WM.Caption.Tabular"
+                tools:text="8" />
         </LinearLayout>
-    </HorizontalScrollView>
 
-    <!-- 报告栏文字 -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:paddingStart="12dp"
-        android:paddingEnd="12dp"
-        android:paddingBottom="6dp">
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingStart="@dimen/page_margin"
+            android:paddingEnd="@dimen/page_margin"
+            android:text="@string/collage_secondary_note"
+            android:textAppearance="@style/TextAppearance.WM.Caption" />
 
-        <Button
-            android:id="@+id/btnEditTitle"
-            style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="0dp"
-            android:layout_height="40dp"
-            android:layout_marginEnd="6dp"
-            android:layout_weight="1"
-            android:text="改标题"
-            android:textSize="12sp" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/collage_bar"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/page_margin"
+            android:paddingEnd="@dimen/page_margin">
 
-        <Button
-            android:id="@+id/btnEditReporter"
-            style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="0dp"
-            android:layout_height="40dp"
-            android:layout_marginEnd="6dp"
-            android:layout_weight="1"
-            android:text="改汇报人"
-            android:textSize="12sp" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnCollageShareOutlined"
+                style="@style/Widget.WM.Button.Outlined"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/intro_button_height"
+                android:layout_weight="1"
+                android:text="@string/collage_share" />
 
-        <Button
-            android:id="@+id/btnEditSubtitle"
-            style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="0dp"
-            android:layout_height="40dp"
-            android:layout_weight="1"
-            android:text="改副标题"
-            android:textSize="12sp" />
+            <Space
+                android:layout_width="@dimen/space_3"
+                android:layout_height="match_parent" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnCollageSave"
+                style="@style/Widget.WM.Button.Primary"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/intro_button_height"
+                android:layout_weight="1"
+                android:text="@string/collage_save" />
+        </LinearLayout>
     </LinearLayout>
-
-    <!-- 主操作 -->
-    <LinearLayout
-        android:id="@+id/collageBottomBar"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center"
-        android:orientation="horizontal"
-        android:padding="12dp">
-
-        <Button
-            android:id="@+id/btnClear"
-            style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="0dp"
-            android:layout_height="48dp"
-            android:layout_marginEnd="8dp"
-            android:layout_weight="1"
-            android:text="清空" />
-
-        <Button
-            android:id="@+id/btnUndo"
-            style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="0dp"
-            android:layout_height="48dp"
-            android:layout_marginEnd="8dp"
-            android:layout_weight="1"
-            android:enabled="false"
-            android:text="@string/collage_undo" />
-
-            <Button
-                android:id="@+id/btnPick"
-            android:layout_width="0dp"
-            android:layout_height="48dp"
-            android:layout_marginEnd="8dp"
-            android:layout_weight="1.2"
-            android:text="选图" />
-
-        <Button
-            android:id="@+id/btnGenerate"
-            android:layout_width="0dp"
-            android:layout_height="48dp"
-            android:enabled="false"
-            android:layout_marginEnd="8dp"
-            android:layout_weight="1"
-            android:text="保存" />
-
-        <Button
-            android:id="@+id/btnShare"
-            style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="0dp"
-            android:layout_height="48dp"
-            android:enabled="false"
-            android:layout_weight="1"
-            android:text="分享" />
-    </LinearLayout>
-</LinearLayout>
+</FrameLayout>

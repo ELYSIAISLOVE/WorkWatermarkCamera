@@ -117,5 +117,14 @@ sealed class CameraEvent : com.watermark.camera.ui.common.UiEvent {
     /** Blink gallery button once — save succeeded (no toast). */
     data object GalleryFlash : CameraEvent()
 
+    /** 一张照片处理并保存完成（规范 §4.13：角标对勾 600ms 后消失）。 */
+    data object PhotoSaved : CameraEvent()
+
+    /** 保存或拍照失败：Snackbar 带「重试」，常驻到用户处理。 */
+    data class SaveFailed(val message: String) : CameraEvent()
+
+    /** 保存队列已满：内圆禁用 + 一次轻提示「正在保存，请稍候」。 */
+    data object QueueFull : CameraEvent()
+
     data object RequestRebind : CameraEvent()
 }

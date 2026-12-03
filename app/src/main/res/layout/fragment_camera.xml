@@ -1,449 +1,386 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.constraintlayout.widget.ConstraintLayout
-    xmlns:android="http://schemas.android.com/apk/res/android"
+<!--
+  相机页（规范 §4）。
+  竖屏 / 横屏 / 平板共用这一份结构，差异由 CameraScaffoldLayout 按可用高度分三档计算：
+  标准档 / 紧凑档 / 矮屏档，横屏与平板改为右侧控制栏。禁止复制整份布局。
+-->
+<com.watermark.camera.ui.camera.CameraScaffoldLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
-    android:id="@+id/container"
+    android:id="@+id/cameraScaffold"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/camera_viewer_background"
-    tools:context=".ui.camera.CameraFragment">
+    android:background="@null">
 
-    <!-- Theme letterbox behind preview (outside rounded content reads as black/white) -->
-    <View
-        android:id="@+id/letterboxMask"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
-        android:background="@color/camera_viewer_background"
-        android:clickable="false"
-        android:focusable="false"
-        android:elevation="0dp"
-        app:layout_constraintTop_toTopOf="parent"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent" />
-
-
-
-    <!-- 顶栏（规范 §4）：状态栏高 + 56dp，半透明渐变；左变焦倍数，右拼图 / 补光灯 / 设置 -->
-    <LinearLayout
-        android:id="@+id/topBar"
-        android:layout_width="0dp"
-        android:layout_height="56dp"
-        android:background="@drawable/bg_top_bar_gradient"
-        android:elevation="10dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingHorizontal="12dp"
-        app:layout_constraintTop_toTopOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent">
-
-        <!-- 变焦显示：点击弹出楔形变焦条 / 双指捏合时实时显示 -->
-        <TextView
-            android:id="@+id/tvZoomRatio"
-            android:layout_width="52dp"
-            android:layout_height="48dp"
-            android:background="@color/camera_scrim_strong"
-            android:gravity="center"
-            android:text="1.0x"
-            android:textColor="@color/camera_on_surface"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-
-        <View
-            android:layout_width="0dp"
-            android:layout_height="1dp"
-            android:layout_weight="1" />
-
-        <!-- 拼图（从底栏上移，使底栏主次清晰） -->
-        <ImageButton
-            android:id="@+id/btnCollage"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:layout_marginEnd="4dp"
-            android:background="@drawable/bg_icon_circle"
-            android:contentDescription="@string/btn_collage"
-            android:padding="12dp"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_ui_photo"
-            app:tint="@color/camera_on_surface" />
-
-        <!-- 补光灯开关 -->
-        <ImageButton
-            android:id="@+id/btnFlash"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:layout_marginEnd="4dp"
-            android:background="@drawable/bg_icon_circle"
-            android:contentDescription="@string/flash_toggle"
-            android:padding="12dp"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_ui_flash_on"
-            app:tint="@color/camera_on_surface" />
-
-        <!-- 设置 -->
-        <ImageButton
-            android:id="@+id/btnSettings"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:background="@drawable/bg_icon_circle"
-            android:contentDescription="@string/btn_settings"
-            android:padding="12dp"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_ui_settings"
-            app:tint="@color/camera_on_surface" />
-    </LinearLayout>
-
-
-    <!-- Horizontal template strip (toggle via 水印 button); height 0 when GONE via code optional -->
-    <!-- legacy strip: kept GONE for binding compatibility -->
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/templateStrip"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
-        android:visibility="gone"
-        app:layout_constraintBottom_toTopOf="@id/bottomBar"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent" />
-
-    <!-- Bottom bar first so preview can constrain above it -->
+    <!-- ===== 取景区：边界 = 成片边界 ===== -->
     <FrameLayout
-        android:id="@+id/bottomBar"
-        android:layout_width="0dp"
-        android:layout_height="112dp"
-        android:background="@drawable/bg_bottom_bar_solid"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent">
+        android:id="@+id/viewfinder"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/bg_viewfinder"
+        android:clipChildren="true">
 
-        <LinearLayout
+        <androidx.camera.view.PreviewView
+            android:id="@+id/previewView"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:gravity="center"
+            app:implementationMode="compatible"
+            app:scaleType="fillCenter" />
+
+        <!-- 【微增】网格线 -->
+        <com.watermark.camera.ui.camera.GridOverlayView
+            android:id="@+id/gridOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone"
+            tools:visibility="gone" />
+
+        <!-- 实时水印：与成片同一渲染器，所见即所得 -->
+        <com.watermark.camera.data.watermark.WatermarkOverlayView
+            android:id="@+id/watermarkOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <!-- 状态条：仅异常或需要处理时出现，不占位 -->
+        <LinearLayout
+            android:id="@+id/statusStrip"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/status_strip_height"
+            android:layout_gravity="top|center_horizontal"
+            android:layout_marginTop="@dimen/space_2"
+            android:background="@drawable/bg_overlay_capsule"
+            android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="8dp">
+            android:paddingStart="@dimen/space_3"
+            android:paddingEnd="@dimen/space_1"
+            android:visibility="gone"
+            tools:visibility="visible">
 
-            <!-- 相册入口；保存队列以角标叠加（规范 §4） -->
-            <FrameLayout
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1">
+            <ImageView
+                android:id="@+id/ivStripIcon"
+                android:layout_width="@dimen/icon_badge_16"
+                android:layout_height="@dimen/icon_badge_16"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_ui_warning"
+                app:tint="@color/overlay_on" />
 
-                <LinearLayout
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="center"
-                    android:gravity="center"
-                    android:orientation="vertical">
+            <TextView
+                android:id="@+id/tvStripMessage"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/space_2"
+                android:maxWidth="@dimen/status_capsule_max_width"
+                android:singleLine="true"
+                android:ellipsize="end"
+                android:textAppearance="@style/TextAppearance.WM.Caption"
+                android:textColor="@color/overlay_on"
+                tools:text="暂时无法获取位置，请到开阔处再试" />
 
-                    <ImageButton
-                        android:id="@+id/btnGallery"
-                        android:layout_width="48dp"
-                        android:layout_height="48dp"
-                        android:background="@drawable/bg_icon_circle"
-                        android:contentDescription="@string/btn_gallery"
-                        android:padding="12dp"
-                        android:scaleType="centerInside"
-                        android:src="@drawable/ic_ui_gallery"
-                        app:tint="@color/camera_on_surface" />
+            <TextView
+                android:id="@+id/btnStripAction"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/touch_target"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:gravity="center"
+                android:minWidth="@dimen/touch_target"
+                android:paddingStart="@dimen/space_2"
+                android:paddingEnd="@dimen/space_2"
+                android:textAppearance="@style/TextAppearance.WM.Caption"
+                android:textColor="@color/overlay_on"
+                android:visibility="gone"
+                tools:text="开补光"
+                tools:visibility="visible" />
+        </LinearLayout>
 
-                    <TextView
-                        android:id="@+id/tvGalleryLabel"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:gravity="center"
-                        android:includeFontPadding="false"
-                        android:text="@string/btn_gallery"
-                        android:textColor="@color/camera_on_surface_secondary"
-                        android:textSize="12sp" />
-                </LinearLayout>
+        <!-- 快门闪白 -->
+        <View
+            android:id="@+id/shutterFlash"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/overlay_on"
+            android:clickable="false"
+            android:focusable="false"
+            android:visibility="invisible" />
 
-                <FrameLayout
-                    android:id="@+id/queueBadge"
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:layout_gravity="top|center_horizontal"
-                    android:layout_marginStart="40dp"
-                    android:background="@drawable/bg_queue_badge"
-                    android:visibility="gone">
+        <!-- 变焦芯片行：取景区底边内侧 12dp，水平居中 -->
+        <LinearLayout
+            android:id="@+id/zoomChipRow"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/zoom_row_height"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="@dimen/space_3"
+            android:gravity="center"
+            android:orientation="horizontal">
 
-                    <ProgressBar
-                        android:id="@+id/queueBadgeProgress"
-                        android:layout_width="14dp"
-                        android:layout_height="14dp"
-                        android:layout_gravity="center"
-                        android:indeterminate="true"
-                        android:indeterminateTint="@color/camera_on_surface" />
+            <TextView
+                android:id="@+id/tvZoom05"
+                android:layout_width="@dimen/zoom_chip_touch"
+                android:layout_height="@dimen/zoom_chip_touch"
+                android:background="@drawable/bg_zoom_chip_touch"
+                android:gravity="center"
+                android:text="@string/zoom_chip_05"
+                android:textAppearance="@style/TextAppearance.WM.Caption.Tabular"
+                android:textColor="@color/overlay_on" />
 
-                    <TextView
-                        android:id="@+id/tvQueueCount"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_gravity="center"
-                        android:includeFontPadding="false"
-                        android:textColor="@color/camera_on_surface"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        tools:text="3" />
-                </FrameLayout>
+            <TextView
+                android:id="@+id/tvZoom1x"
+                android:layout_width="@dimen/zoom_chip_touch"
+                android:layout_height="@dimen/zoom_chip_touch"
+                android:background="@drawable/bg_zoom_chip_touch"
+                android:gravity="center"
+                android:text="@string/zoom_chip_1x"
+                android:textAppearance="@style/TextAppearance.WM.Caption.Tabular"
+                android:textColor="@color/overlay_on" />
 
-                <View
-                    android:id="@+id/vQueueFailed"
-                    android:layout_width="12dp"
-                    android:layout_height="12dp"
-                    android:layout_gravity="top|center_horizontal"
-                    android:layout_marginStart="52dp"
-                    android:background="@drawable/bg_status_dot_failed"
-                    android:visibility="gone" />
-            </FrameLayout>
+            <TextView
+                android:id="@+id/tvZoom2x"
+                android:layout_width="@dimen/zoom_chip_touch"
+                android:layout_height="@dimen/zoom_chip_touch"
+                android:background="@drawable/bg_zoom_chip_touch"
+                android:gravity="center"
+                android:text="@string/zoom_chip_2x"
+                android:textAppearance="@style/TextAppearance.WM.Caption.Tabular"
+                android:textColor="@color/overlay_on" />
+        </LinearLayout>
 
-            <!-- 当前水印模板名（点击打开选择面板） -->
-            <FrameLayout
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1">
+        <TextView
+            android:id="@+id/tvZoomBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/status_capsule_height"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="@dimen/space_8"
+            android:background="@drawable/bg_overlay_capsule"
+            android:gravity="center"
+            android:minWidth="@dimen/touch_target"
+            android:paddingStart="@dimen/space_3"
+            android:paddingEnd="@dimen/space_3"
+            android:textAppearance="@style/TextAppearance.WM.Caption.Tabular"
+            android:textColor="@color/overlay_on"
+            android:visibility="gone"
+            tools:text="1.8×" />
 
-                <TextView
-                    android:id="@+id/btnWatermark"
-                    android:layout_width="wrap_content"
-                    android:layout_height="48dp"
-                    android:layout_gravity="center"
-                    android:background="@drawable/bg_glass_chip"
-                    android:ellipsize="end"
-                    android:gravity="center"
-                    android:maxLines="1"
-                    android:maxWidth="180dp"
-                    android:paddingHorizontal="12dp"
-                    android:text="@string/btn_watermark"
-                    android:textColor="@color/camera_on_surface"
-                    android:textSize="12sp" />
-            </FrameLayout>
+        <!-- 对焦框与曝光滑杆 -->
+        <View
+            android:id="@+id/focusFrame"
+            style="@style/Widget.WM.FocusFrame"
+            android:layout_width="@dimen/focus_frame"
+            android:layout_height="@dimen/focus_frame"
+            android:visibility="gone"
+            tools:visibility="visible" />
 
-            <!-- Capture -->
-            <FrameLayout
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1.4">
-                <ImageButton
-                    android:id="@+id/btnCapture"
-                    android:layout_width="88dp"
-                    android:layout_height="88dp"
-                    android:layout_gravity="center"
-                    android:background="@drawable/bg_capture_button"
-                    android:contentDescription="@string/btn_capture"
-                    android:scaleType="centerInside" />
-            </FrameLayout>
+        <com.watermark.camera.ui.camera.ExposureBarView
+            android:id="@+id/exposureBar"
+            android:layout_width="@dimen/space_8"
+            android:layout_height="@dimen/exposure_slider_length"
+            android:visibility="gone"
+            tools:visibility="gone" />
 
+        <!-- 一次性轻提示 -->
+        <TextView
+            android:id="@+id/tvWatermarkHint"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|start"
+            android:layout_marginStart="@dimen/space_3"
+            android:layout_marginBottom="@dimen/watermark_bottom_margin"
+            android:background="@drawable/bg_watermark_hint"
+            android:maxWidth="@dimen/hint_bubble_max_width"
+            android:paddingStart="@dimen/space_3"
+            android:paddingTop="@dimen/space_2"
+            android:paddingEnd="@dimen/space_3"
+            android:paddingBottom="@dimen/space_2"
+            android:text="@string/hint_drag_watermark"
+            android:textAppearance="@style/TextAppearance.WM.Caption"
+            android:textColor="@color/overlay_on"
+            android:visibility="gone"
+            tools:visibility="gone" />
+
+        <!-- 相机权限 / 相机不可用引导 -->
+        <LinearLayout
+            android:id="@+id/cameraGuide"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/surface"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="@dimen/page_margin"
+            android:visibility="gone"
+            tools:visibility="gone">
+
+            <ImageView
+                android:id="@+id/ivGuideIcon"
+                android:layout_width="@dimen/camera_guide_icon"
+                android:layout_height="@dimen/camera_guide_icon"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_ui_camera"
+                app:tint="@color/on_surface_var" />
+
+            <TextView
+                android:id="@+id/tvGuideTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_4"
+                android:gravity="center"
+                android:textAppearance="@style/TextAppearance.WM.Title" />
+
+            <TextView
+                android:id="@+id/tvGuideDesc"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_2"
+                android:gravity="center"
+                android:maxLines="2"
+                android:textAppearance="@style/TextAppearance.WM.Secondary" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnGuidePrimary"
+                style="@style/Widget.WM.Button.Primary"
+                android:layout_width="wrap_content"
+                android:layout_marginTop="@dimen/space_6"
+                android:paddingStart="@dimen/space_8"
+                android:paddingEnd="@dimen/space_8" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnGuideSecondary"
+                style="@style/Widget.WM.Button.Text"
+                android:layout_width="wrap_content"
+                android:text="@string/action_go_settings" />
         </LinearLayout>
     </FrameLayout>
 
-    <!-- ===== Preview band: PreviewView + mask + watermark share IDENTICAL bounds ===== -->
-    <androidx.camera.view.PreviewView
-        android:id="@+id/previewView"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
-        android:elevation="1dp"
-        app:scaleType="fillCenter"
-        app:layout_constraintTop_toBottomOf="@id/topBar"
-        app:layout_constraintBottom_toTopOf="@id/bottomBar"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent" />
+    <!-- ===== 模板条 ===== -->
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/templateStrip"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/template_strip_height"
+        android:clipToPadding="false"
+        android:overScrollMode="never"
+        android:paddingStart="@dimen/page_margin"
+        android:paddingEnd="@dimen/page_margin"
+        tools:listitem="@layout/item_camera_template" />
 
-    <!-- Simple rounded frame stroke only (no design-pack chrome) -->
-    <View
-        android:id="@+id/previewRoundedMask"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
-        android:clickable="false"
-        android:focusable="false"
-        android:background="@drawable/bg_preview_rounded_stroke"
-        app:layout_constraintTop_toTopOf="@id/previewView"
-        app:layout_constraintBottom_toBottomOf="@id/previewView"
-        app:layout_constraintStart_toStartOf="@id/previewView"
-        app:layout_constraintEnd_toEndOf="@id/previewView" />
+    <!-- ===== 拍照行 ===== -->
+    <FrameLayout
+        android:id="@+id/thumbContainer"
+        android:layout_width="@dimen/thumb_size"
+        android:layout_height="@dimen/thumb_size">
 
+        <ImageView
+            android:id="@+id/ivThumb"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/bg_thumb"
+            android:contentDescription="@string/thumb_empty"
+            android:padding="@dimen/space_3"
+            android:scaleType="centerCrop"
+            android:src="@drawable/ic_ui_photo"
+            app:tint="@color/on_surface_var" />
 
-    <!-- 保存队列已改为相册角标（规范 §4），原 14dp 细条指示器移除 -->
-
-<com.watermark.camera.data.watermark.WatermarkOverlayView
-        android:id="@+id/watermarkOverlay"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
-        android:background="@android:color/transparent"
-        android:clickable="true"
-        android:focusable="true"
-        android:elevation="4dp"
-        app:layout_constraintTop_toTopOf="@id/previewView"
-        app:layout_constraintBottom_toBottomOf="@id/previewView"
-        app:layout_constraintStart_toStartOf="@id/previewView"
-        app:layout_constraintEnd_toEndOf="@id/previewView" />
-
-    
-    <!-- Zoom chips (0.5x / 1x / 2x) — above shutter, non-blocking -->
-    <LinearLayout
-        android:id="@+id/zoomChipRow"
-        android:layout_width="wrap_content"
-        android:layout_height="48dp"
-        android:layout_marginBottom="8dp"
-        android:gravity="center"
-        android:orientation="horizontal"
-        android:paddingHorizontal="6dp"
-        android:elevation="6dp"
-        app:layout_constraintBottom_toTopOf="@id/bottomBar"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent">
+        <ProgressBar
+            android:id="@+id/queueSpinner"
+            android:layout_width="@dimen/gallery_index_badge"
+            android:layout_height="@dimen/gallery_index_badge"
+            android:layout_gravity="top|end"
+            android:indeterminateTint="@color/primary"
+            android:visibility="gone" />
 
         <TextView
-            android:id="@+id/zoomChip05"
-            android:visibility="gone"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:layout_marginHorizontal="4dp"
-            android:background="@drawable/bg_zoom_chip"
+            android:id="@+id/tvQueueBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/gallery_index_badge"
+            android:layout_gravity="top|end"
+            android:background="@drawable/bg_selected_check"
             android:gravity="center"
-            android:text="0.5"
-            android:textColor="@color/camera_on_surface"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/zoomChip1x"
+            android:minWidth="@dimen/gallery_index_badge"
+            android:paddingStart="@dimen/space_1"
+            android:paddingEnd="@dimen/space_1"
+            android:textAppearance="@style/TextAppearance.WM.Caption.Tabular"
+            android:textColor="@color/on_primary"
             android:visibility="gone"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:layout_marginHorizontal="4dp"
-            android:background="@drawable/bg_zoom_chip"
-            android:gravity="center"
-            android:text="1x"
-            android:textColor="@color/camera_on_primary"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+            tools:text="3" />
 
-        <TextView
-            android:id="@+id/zoomChip2x"
-            android:visibility="gone"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:layout_marginHorizontal="4dp"
-            android:background="@drawable/bg_zoom_chip"
-            android:gravity="center"
-            android:text="2"
-            android:textColor="@color/camera_on_surface"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-    </LinearLayout>
+        <View
+            android:id="@+id/vQueueFailed"
+            android:layout_width="@dimen/dot_8"
+            android:layout_height="@dimen/dot_8"
+            android:layout_gravity="top|start"
+            android:background="@drawable/bg_dot"
+            android:backgroundTint="@color/error"
+            android:visibility="gone" />
+    </FrameLayout>
 
+    <com.watermark.camera.ui.camera.ShutterButton
+        android:id="@+id/btnCapture"
+        android:layout_width="@dimen/shutter_touch"
+        android:layout_height="@dimen/shutter_touch"
+        android:contentDescription="@string/capture_content_desc" />
 
-    <!-- 镜头切换：叠在取景区底部（规范 §4） -->
     <ImageButton
         android:id="@+id/btnSwitchCamera"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:layout_margin="12dp"
-        android:background="@drawable/bg_icon_circle"
-        android:contentDescription="@string/switch_camera"
-        android:padding="12dp"
-        android:scaleType="centerInside"
+        style="@style/Widget.WM.IconButton.Overlay"
+        android:contentDescription="@string/camera_switch_camera"
         android:src="@drawable/ic_ui_switch_camera"
-        app:layout_constraintBottom_toBottomOf="@id/previewView"
-        app:layout_constraintEnd_toEndOf="@id/previewView"
-        app:tint="@color/camera_on_surface" />
+        />
 
-    <!-- Focus frame (centered in preview) -->
-    <View
-        android:id="@+id/focusFrame"
-        android:layout_width="72dp"
-        android:layout_height="72dp"
-        android:visibility="invisible"
-        android:background="@drawable/bg_preview_rounded_frame"
-        app:layout_constraintTop_toTopOf="@id/previewView"
-        app:layout_constraintBottom_toBottomOf="@id/previewView"
-        app:layout_constraintStart_toStartOf="@id/previewView"
-        app:layout_constraintEnd_toEndOf="@id/previewView" />
+    <!-- 浮层：闪光状态标签、弧形变焦轮、一次性气泡 -->
+    <FrameLayout
+        android:id="@+id/overlayLayer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipChildren="false" />
 
-    <!-- 闪光灯与变焦显示已上移至 topBar；此处不再重复定义 -->
+    <!--
+      ===== 顶栏：闪光 / 比例 / 状态胶囊 / 设置 =====
+      必须声明在取景区与浮层之后：紧凑档、矮屏档下顶栏叠在取景区上方，
+      若排在取景区之前，取景区的触摸监听会把这一行的点击全部吃掉
+      （顶栏四个控件整行不可点，且单击对焦也会误触发）。
+    -->
+    <ImageButton
+        android:id="@+id/btnFlash"
+        style="@style/Widget.WM.IconButton.Overlay"
+        android:src="@drawable/ic_ui_flash_auto"
+        tools:ignore="ContentDescription" />
 
-    <!-- Hidden legacy controls (keep IDs for existing Kotlin) -->
-    <ImageButton
-        android:id="@+id/btnMenu"
-        android:layout_width="1dp"
-        android:layout_height="1dp"
-        android:visibility="gone"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
-    <ImageButton
-        android:id="@+id/btnCollageBottom"
-        android:layout_width="1dp"
-        android:layout_height="1dp"
-        android:visibility="gone"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
-    <ImageButton
-        android:id="@+id/btnVerify"
-        android:layout_width="1dp"
-        android:layout_height="1dp"
-        android:visibility="gone"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
-    <ImageButton
-        android:id="@+id/btnSettingsTop"
-        android:layout_width="1dp"
-        android:layout_height="1dp"
-        android:visibility="gone"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
     <TextView
-        android:id="@+id/tvAspectRatio"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:visibility="gone"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
-    <TextView
-        android:id="@+id/tvEvValue"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:visibility="gone"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
+        android:id="@+id/tvAspect"
+        style="@style/Widget.WM.OverlayCapsule"
+        android:textAppearance="@style/TextAppearance.WM.Caption.Tabular"
+        tools:text="4:3" />
+
     <LinearLayout
-        android:id="@+id/lowLightWarning"
+        android:id="@+id/statusCapsule"
         android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
+        android:layout_height="@dimen/touch_target"
+        android:background="@drawable/bg_overlay_capsule_touch"
+        android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:visibility="gone"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent">
+        android:paddingStart="@dimen/space_3"
+        android:paddingEnd="@dimen/space_3">
+
+        <View
+            android:id="@+id/vStatusDot"
+            android:layout_width="@dimen/dot_8"
+            android:layout_height="@dimen/dot_8"
+            android:background="@drawable/bg_dot"
+            android:backgroundTint="@color/success" />
+
         <TextView
+            android:id="@+id/tvStatus"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="" />
-        <TextView
-            android:id="@+id/btnTurnOnFlash"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:visibility="gone" />
+            android:layout_marginStart="@dimen/space_1"
+            android:ellipsize="end"
+            android:maxWidth="@dimen/status_capsule_max_width"
+            android:singleLine="true"
+            android:textAppearance="@style/TextAppearance.WM.Caption"
+            android:textColor="@color/overlay_on"
+            tools:text="上海市浦东新区世纪大道" />
     </LinearLayout>
-    <com.google.android.material.slider.Slider
-        android:id="@+id/sliderExposure"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:visibility="gone"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
-    <View
-        android:id="@+id/shutterFlash"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
-        android:background="@color/camera_surface_white"
-        android:visibility="invisible"
-        android:clickable="false"
-        android:focusable="false"
-        app:layout_constraintTop_toTopOf="@id/previewView"
-        app:layout_constraintBottom_toBottomOf="@id/previewView"
-        app:layout_constraintStart_toStartOf="@id/previewView"
-        app:layout_constraintEnd_toEndOf="@id/previewView" />
 
-
-</androidx.constraintlayout.widget.ConstraintLayout>
+    <ImageButton
+        android:id="@+id/btnSettings"
+        style="@style/Widget.WM.IconButton.Overlay"
+        android:contentDescription="@string/camera_open_settings"
+        android:src="@drawable/ic_ui_settings"
+        />
+</com.watermark.camera.ui.camera.CameraScaffoldLayout>

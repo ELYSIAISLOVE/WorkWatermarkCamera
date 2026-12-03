@@ -1,6 +1,7 @@
 package com.watermark.camera.ui.gallery
 
 import android.content.Context
+import android.annotation.SuppressLint
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -30,6 +31,9 @@ import javax.inject.Inject
  * - **支持搜索与全选**。
  */
 @HiltViewModel
+// @ApplicationContext 注入的是进程级 Context，不随 Activity 泄漏；
+// lint 不认识 Hilt 限定符，也不看构造参数上的注解，所以在类级别抑制这个误报（规范 §17）。
+@SuppressLint("StaticFieldLeak")
 class GalleryViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val databaseRepository: DatabaseRepository,

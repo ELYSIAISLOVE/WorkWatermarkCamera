@@ -1,255 +1,132 @@
 package com.watermark.camera.ui.collage
 
 import android.content.Intent
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
-import android.widget.EditText
-import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
-import android.widget.SeekBar
 import android.widget.TextView
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
-import androidx.fragment.app.Fragment
+import androidx.activity.OnBackPressedCallback
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.isVisible
+import androidx.core.view.updatePadding
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.navigation.fragment.findNavController
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.slider.Slider
 import com.watermark.camera.R
-import com.watermark.camera.data.collage.CollageEngine
 import com.watermark.camera.data.collage.CollageTemplate
+import com.watermark.camera.databinding.FragmentCollageBinding
+import com.watermark.camera.ui.common.BaseFragment
 import com.watermark.camera.ui.common.Feedback
+import com.watermark.camera.util.Haptics
+import com.watermark.camera.util.Motion
+import com.watermark.camera.util.UiPrefs
+import com.watermark.camera.util.dimenPx
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * 拼图页。
- *
- * 重做要点（对应审计 A1/D1–D6）：
- * - 不再自带一套 Template 枚举与手写绘制，统一走 [CollageViewModel] + `CollageEngine`；
- * - 引入 ViewModel，旋转屏幕/切后台返回不再丢已选照片与结果；
- * - 新增间距 / 圆角 / 背景色可调（此前全是硬编码常量）；
- * - 模板扩展为 竖向 / 两图 / 四宫格 / 九宫格；
- * - 生成后可分享。
+ * 拼图（规范 §8）：预览、模板、间距/圆角、撤销重做、保存与分享。
  */
 @AndroidEntryPoint
-class CollageFragment : Fragment() {
+class CollageFragment : BaseFragment<FragmentCollageBinding>() {
 
     private val viewModel: CollageViewModel by viewModels()
-
     private var importedArguments = false
+    private var templateChips = mutableListOf<TextView>()
+    private var bitmapCache = mutableMapOf<String, Bitmap?>()
 
-    private var _binding: com.watermark.camera.databinding.FragmentCollageBinding? = null
-    private val binding get() = _binding!!
-
-    private val pickImages = registerForActivityResult(
-        ActivityResultContracts.GetMultipleContents()
-    ) { uris: List<Uri> ->
-        if (uris.isEmpty()) return@registerForActivityResult
-        viewModel.importFromPicker(requireContext(), uris)
+    private val backCallback = object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() {
+            if (viewModel.isDirty.value) {
+                confirmDiscard()
+            } else {
+                isEnabled = false
+                requireActivity().onBackPressedDispatcher.onBackPressed()
+            }
+        }
     }
 
-    override fun onCreateView(
+    override fun inflateBinding(
         inflater: LayoutInflater,
-        container: ViewGroup?,
-        savedInstanceState: Bundle?
-    ): View {
-        _binding = com.watermark.camera.databinding.FragmentCollageBinding.inflate(
-            inflater, container, false
-        )
-        return binding.root
-    }
+        container: ViewGroup?
+    ): FragmentCollageBinding = FragmentCollageBinding.inflate(inflater, container, false)
 
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        super.onViewCreated(view, savedInstanceState)
-        // 预览区至少占屏幕高度 55%（规范 §6）
-        binding.previewContainer.minimumHeight =
-            (resources.displayMetrics.heightPixels * 0.55f).toInt()
-        setupTemplates()
-        setupStyle()
-        setupBackgrounds()
-        setupReportBar()
+    override fun initViews() {
+        applyInsets()
+        applySystemBarIcons()
+        requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, backCallback)
+        buildTemplateChips()
+        setupSliders()
         setupActions()
-        observe()
         importArgumentsOnce()
     }
 
-    /** 从相册带过来的已选照片（只处理一次，避免旋转屏幕后重复导入）。 */
-    private fun importArgumentsOnce() {
-        if (importedArguments) return
-        // 导航组件按 string[] 传参，旧调用用 ArrayList，两种都读
-        val uris = arguments?.getStringArray(ARG_URIS)?.toList()
-            ?: arguments?.getStringArrayList(ARG_URIS) ?: return
-        if (uris.isEmpty()) return
-        importedArguments = true
-        viewModel.importFromPicker(requireContext(), uris.map { Uri.parse(it) })
-    }
-
-    override fun onDestroyView() {
-        super.onDestroyView()
-        _binding = null
-    }
-
-    // region UI
-
-    private fun setupTemplates() {
-        val map = listOf(
-            binding.tplVertical to CollageTemplate.VerticalLong,
-            binding.tplGrid2 to CollageTemplate.Grid2,
-            binding.tplGrid4 to CollageTemplate.Grid4,
-            binding.tplGrid9 to CollageTemplate.Grid9
-        )
-        map.forEach { (btn, tpl) ->
-            btn.setOnClickListener {
-                viewModel.selectTemplate(tpl)
-                highlightTemplate(btn)
-            }
-        }
-        highlightTemplate(binding.tplVertical)
-    }
-
-    private fun highlightTemplate(selected: Button) {
-        listOf(binding.tplVertical, binding.tplGrid2, binding.tplGrid4, binding.tplGrid9)
-            .forEach { it.alpha = if (it === selected) 1f else 0.6f }
-    }
-
-    private fun setupStyle() {
-        binding.seekSpacing.progress = viewModel.style.value.spacingPx
-        binding.tvSpacing.text = "${viewModel.style.value.spacingPx}"
-        binding.seekSpacing.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                viewModel.setSpacingPx(progress)
-                binding.tvSpacing.text = "$progress"
-            }
-            override fun onStartTrackingTouch(sb: SeekBar?) {}
-            override fun onStopTrackingTouch(sb: SeekBar?) {}
-        })
-
-        binding.seekRadius.progress = viewModel.style.value.cornerRadiusPx.toInt()
-        binding.tvRadius.text = "${viewModel.style.value.cornerRadiusPx.toInt()}"
-        binding.seekRadius.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                viewModel.setCornerRadiusPx(progress.toFloat())
-                binding.tvRadius.text = "$progress"
-            }
-            override fun onStartTrackingTouch(sb: SeekBar?) {}
-            override fun onStopTrackingTouch(sb: SeekBar?) {}
-        })
-    }
-
-    private fun setupBackgrounds() {
-        val colors = listOf(
-            "白" to Color.WHITE,
-            "浅灰" to 0xFFF0F0F0.toInt(),
-            "黑" to Color.BLACK,
-            "主色" to 0xFF2A6B4F.toInt()
-        )
-        val density = resources.displayMetrics.density
-        binding.bgColorRow.removeAllViews()
-        colors.forEach { (label, color) ->
-            val chip = TextView(requireContext()).apply {
-                text = label
-                textSize = 11f
-                gravity = android.view.Gravity.CENTER
-                setTextColor(if (color == Color.WHITE) Color.BLACK else Color.WHITE)
-                background = GradientDrawable().apply {
-                    cornerRadius = 12f * density
-                    setColor(color)
-                    setStroke((1 * density).toInt(), 0xFF999999.toInt())
-                }
-                setOnClickListener { viewModel.setBackgroundColor(color) }
-            }
-            val lp = LinearLayout.LayoutParams((52 * density).toInt(), (28 * density).toInt())
-            lp.marginEnd = (8 * density).toInt()
-            binding.bgColorRow.addView(chip, lp)
-        }
-    }
-
-    private fun setupReportBar() {
-        binding.btnEditTitle.setOnClickListener {
-            editText("拼图标题", viewModel.reportTitle.value) { viewModel.setReportTitle(it) }
-        }
-        binding.btnEditReporter.setOnClickListener {
-            editText("汇报人", viewModel.reporterName.value) { viewModel.setReporterName(it) }
-        }
-        binding.btnEditSubtitle.setOnClickListener {
-            editText("副标题", viewModel.reportSubtitle.value) { viewModel.setReportSubtitle(it) }
-        }
-    }
-
-    private fun editText(title: String, current: String, onSave: (String) -> Unit) {
-        val input = EditText(requireContext()).apply { setText(current) }
-        AlertDialog.Builder(requireContext())
-            .setTitle(title)
-            .setView(input)
-            .setPositiveButton("确定") { _, _ -> onSave(input.text?.toString().orEmpty()) }
-            .setNegativeButton("取消", null)
-            .show()
-    }
-
-    private fun setupActions() {
-        binding.btnPick.setOnClickListener { pickImages.launch("image/*") }
-        binding.btnClear.setOnClickListener { viewModel.clearSelections() }
-        binding.btnUndo.setOnClickListener { viewModel.undo() }
-        binding.btnGenerate.setOnClickListener { viewModel.generateCollage() }
-        binding.btnShare.setOnClickListener {
-            val uri = viewModel.savedUri.value ?: return@setOnClickListener
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = "image/*"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            startActivity(Intent.createChooser(intent, "分享拼图"))
-        }
-    }
-
-    // endregion
-
-    // region 状态
-
-    private fun observe() {
+    override fun observeData() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-
                 launch {
                     viewModel.selectedPhotos.collect { photos ->
-                        binding.tvHint.text = "已选 ${photos.size} 张 · ${viewModel.selectedTemplate.value.displayName}"
-                        binding.btnGenerate.isEnabled = photos.isNotEmpty()
-                        binding.tvEmptyHint.visibility =
-                            if (photos.isEmpty()) View.VISIBLE else View.GONE
+                        binding.tvCollageEmpty.isVisible = photos.isEmpty()
+                        binding.btnCollageSave.isEnabled = photos.isNotEmpty()
+                        renderPreview(photos, viewModel.selectedTemplate.value, viewModel.style.value)
                     }
                 }
-
+                launch {
+                    viewModel.selectedTemplate.collect { template ->
+                        updateTemplateSelection(template)
+                        renderPreview(viewModel.selectedPhotos.value, template, viewModel.style.value)
+                    }
+                }
+                launch {
+                    viewModel.style.collect { style ->
+                        binding.sliderCollageSpacing.value = style.spacingPx.toFloat()
+                        binding.sliderCollageRadius.value = style.cornerRadiusPx
+                        binding.tvCollageSpacing.text =
+                            getString(R.string.collage_value_spacing, style.spacingPx)
+                        binding.tvCollageRadius.text =
+                            getString(R.string.collage_value_radius, style.cornerRadiusPx.toInt())
+                        renderPreview(viewModel.selectedPhotos.value, viewModel.selectedTemplate.value, style)
+                    }
+                }
                 launch {
                     viewModel.isGenerating.collect { generating ->
-                        binding.progressBar.visibility =
-                            if (generating) View.VISIBLE else View.GONE
-                        binding.btnGenerate.isEnabled =
-                            !generating && viewModel.selectedPhotos.value.isNotEmpty()
+                        binding.collageProgress.isVisible = generating
+                        binding.btnCollageSave.isEnabled = !generating &&
+                            viewModel.selectedPhotos.value.isNotEmpty()
                     }
                 }
-
                 launch {
-                    viewModel.collageResult.collect { uri ->
-                        binding.btnShare.isEnabled = uri != null
-                        if (uri != null) showPreview(uri)
+                    viewModel.canUndo.collect { binding.btnCollageUndo.isEnabled = it }
+                }
+                launch {
+                    viewModel.canRedo.collect { binding.btnCollageRedo.isVisible = it }
+                }
+                launch {
+                    viewModel.savedUri.collect { uri ->
+                        if (uri != null) {
+                            Feedback.light(binding.root, getString(R.string.collage_saved))
+                            viewModel.clearResult()
+                        }
                     }
                 }
-
                 launch {
-                    viewModel.canUndo.collect { binding.btnUndo.isEnabled = it }
-                }
-
-                launch {
-                    viewModel.errorMessage.collect { msg ->
-                        msg?.let {
+                    viewModel.errorMessage.collect { message ->
+                        message?.let {
                             Feedback.actionable(binding.root, it)
                             viewModel.clearError()
                         }
@@ -259,26 +136,184 @@ class CollageFragment : Fragment() {
         }
     }
 
-    private fun showPreview(uri: Uri) {
-        try {
-            requireContext().contentResolver.openInputStream(uri)?.use { stream ->
-                val bitmap = android.graphics.BitmapFactory.decodeStream(stream)
-                if (bitmap != null) binding.ivPreview.setImageBitmap(bitmap)
-            }
-        } catch (e: Exception) {
-            android.util.Log.e("CollageFragment", "preview failed", e)
+    private fun applyInsets() {
+        ViewCompat.setOnApplyWindowInsetsListener(binding.collageRoot) { _, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            binding.collageTopBar.updatePadding(top = bars.top, left = bars.left, right = bars.right)
+            insets
         }
+        ViewCompat.requestApplyInsets(binding.collageRoot)
+    }
+
+    private fun applySystemBarIcons() {
+        val window = requireActivity().window
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        val light = !UiPrefs.isNight(requireContext())
+        controller.isAppearanceLightStatusBars = light
+        controller.isAppearanceLightNavigationBars = light
+    }
+
+    private fun importArgumentsOnce() {
+        if (importedArguments) return
+        val uris = arguments?.getStringArray(ARG_URIS)?.toList()
+            ?: arguments?.getStringArrayList(ARG_URIS) ?: return
+        if (uris.isEmpty()) return
+        importedArguments = true
+        viewModel.importFromPicker(requireContext(), uris.map { Uri.parse(it) })
+    }
+
+    // region 模板与滑杆
+
+    private fun buildTemplateChips() {
+        val row = binding.collageTemplateRow
+        row.removeAllViews()
+        templateChips.clear()
+        val names = mapOf(
+            CollageTemplate.VerticalLong to R.string.collage_template_long,
+            CollageTemplate.Grid2 to R.string.collage_template_2,
+            CollageTemplate.Grid4 to R.string.collage_template_4,
+            CollageTemplate.Grid9 to R.string.collage_template_9
+        )
+        val context = requireContext()
+        CollageTemplate.ALL.forEach { template ->
+            val chip = TextView(context).apply {
+                text = getString(names[template] ?: R.string.collage_title)
+                setTextAppearance(R.style.TextAppearance_WM_Secondary)
+                setTextColor(ContextCompat.getColorStateList(context, R.color.color_capsule_text))
+                background = ContextCompat.getDrawable(context, R.drawable.bg_capsule_selector_touch)
+                gravity = Gravity.CENTER
+                isClickable = true
+                isFocusable = true
+                val h = context.dimenPx(R.dimen.touch_target)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, h
+                ).apply { marginEnd = context.dimenPx(R.dimen.space_2) }
+                val padH = context.dimenPx(R.dimen.template_chip_pad_h)
+                setPadding(padH, 0, padH, 0)
+                setOnClickListener {
+                    viewModel.selectTemplate(template)
+                    Haptics.clockTick(this)
+                }
+            }
+            chip.isSelected = template == viewModel.selectedTemplate.value
+            templateChips.add(chip)
+            row.addView(chip)
+        }
+    }
+
+    private fun updateTemplateSelection(template: CollageTemplate) {
+        CollageTemplate.ALL.forEachIndexed { index, item ->
+            templateChips.getOrNull(index)?.isSelected = item == template
+        }
+    }
+
+    private fun setupSliders() {
+        binding.sliderCollageSpacing.addOnChangeListener { _, value, fromUser ->
+            if (fromUser) viewModel.setSpacingPx(value.toInt())
+        }
+        binding.sliderCollageSpacing.addOnSliderTouchListener(
+            object : Slider.OnSliderTouchListener {
+                override fun onStartTrackingTouch(slider: Slider) {}
+                override fun onStopTrackingTouch(slider: Slider) {
+                    Haptics.clockTick(binding.root)
+                }
+            }
+        )
+        binding.sliderCollageRadius.addOnChangeListener { _, value, fromUser ->
+            if (fromUser) viewModel.setCornerRadiusPx(value)
+        }
+        binding.sliderCollageRadius.addOnSliderTouchListener(
+            object : Slider.OnSliderTouchListener {
+                override fun onStartTrackingTouch(slider: Slider) {}
+                override fun onStopTrackingTouch(slider: Slider) {
+                    Haptics.clockTick(binding.root)
+                }
+            }
+        )
+    }
+
+    private fun renderPreview(
+        photos: List<String>,
+        template: CollageTemplate,
+        style: com.watermark.camera.data.collage.CollageEngine.CollageStyle
+    ) {
+        binding.ivCollagePreview.setStyle(template, style.spacingPx, style.cornerRadiusPx)
+        val cached = photos.map { bitmapCache[it] }
+        if (cached.all { it != null } && cached.size == photos.size) {
+            binding.ivCollagePreview.setBitmaps(cached)
+            return
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            val bitmaps = withContext(Dispatchers.IO) {
+                photos.map { path ->
+                    bitmapCache[path] ?: decodeThumb(path)?.also { bitmapCache[path] = it }
+                }
+            }
+            binding.ivCollagePreview.setBitmaps(bitmaps)
+        }
+    }
+
+    private fun decodeThumb(path: String): Bitmap? = runCatching {
+        val uri = Uri.parse(path)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        requireContext().contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, bounds)
+        }
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= 720) sample *= 2
+        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        requireContext().contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, options)
+        }
+    }.getOrNull()
+
+    // endregion
+
+    // region 操作
+
+    private fun setupActions() {
+        binding.btnCollageBack.setOnClickListener {
+            if (viewModel.isDirty.value) confirmDiscard() else findNavController().popBackStack()
+        }
+        binding.btnCollageUndo.setOnClickListener { viewModel.undo() }
+        binding.btnCollageRedo.setOnClickListener { viewModel.redo() }
+        binding.btnCollageSave.setOnClickListener {
+            viewModel.generateCollage()
+        }
+        binding.btnCollageShareOutlined.setOnClickListener { shareResult() }
+    }
+
+    private fun confirmDiscard() {
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.collage_discard_title)
+            .setMessage(R.string.collage_discard_message)
+            .setPositiveButton(R.string.collage_discard_confirm) { _, _ ->
+                backCallback.isEnabled = false
+                findNavController().popBackStack()
+            }
+            .setNegativeButton(R.string.collage_discard_keep, null)
+            .show()
+    }
+
+    private fun shareResult() {
+        val uri = viewModel.savedUri.value
+        if (uri == null) {
+            Feedback.light(binding.root, getString(R.string.collage_save))
+            return
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/*"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(Intent.createChooser(intent, getString(R.string.viewer_share_title)))
     }
 
     // endregion
 
     companion object {
-        fun newInstance(uris: List<String>): CollageFragment = CollageFragment().apply {
-            arguments = Bundle().apply {
-                putStringArray(ARG_URIS, uris.toTypedArray())
-            }
-        }
-
         const val ARG_URIS = "collage_uris"
     }
 }

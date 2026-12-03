@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 全部模板卡片：真实渲染缩略图 + 名称 + 选中角标 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_margin="@dimen/space_1">
+
+    <LinearLayout
+        android:id="@+id/templateCardRoot"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_card"
+        android:orientation="vertical">
+
+        <com.watermark.camera.ui.watermark.WatermarkPreviewView
+            android:id="@+id/templateCardPreview"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/template_grid_card_height"
+            android:contentDescription="@null" />
+
+        <TextView
+            android:id="@+id/templateCardName"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:padding="@dimen/space_2"
+            android:singleLine="true"
+            android:textAppearance="@style/TextAppearance.WM.Secondary.Medium"
+            tools:text="物业巡检" />
+    </LinearLayout>
+
+    <ImageView
+        android:id="@+id/templateCardCheck"
+        android:layout_width="@dimen/icon_20"
+        android:layout_height="@dimen/icon_20"
+        android:layout_gravity="top|end"
+        android:layout_margin="@dimen/space_2"
+        android:background="@drawable/bg_selected_check"
+        android:contentDescription="@string/picker_template_selected"
+        android:padding="@dimen/space_1"
+        android:src="@drawable/ic_ui_check"
+        app:tint="@color/on_primary"
+        android:visibility="gone"
+        tools:visibility="visible" />
+</FrameLayout>

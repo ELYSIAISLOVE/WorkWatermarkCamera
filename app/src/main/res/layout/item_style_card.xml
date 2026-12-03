@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 时间样式卡片：4 种样式横向滚动，选中 2dp 主色描边 + 对勾 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="@dimen/style_card_width"
+    android:layout_height="@dimen/style_card_height"
+    android:layout_marginEnd="@dimen/space_2"
+    android:background="@drawable/bg_style_card"
+    android:clickable="true"
+    android:focusable="true">
+
+    <TextView
+        android:id="@+id/stylePreview"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center"
+        android:textAppearance="@style/TextAppearance.WM.Body.Medium"
+        tools:text="06:11" />
+
+    <ImageView
+        android:id="@+id/styleCheck"
+        android:layout_width="@dimen/icon_badge_16"
+        android:layout_height="@dimen/icon_badge_16"
+        android:layout_gravity="top|end"
+        android:layout_margin="@dimen/space_1"
+        android:contentDescription="@null"
+        android:src="@drawable/ic_ui_check_circle"
+        app:tint="@color/primary"
+        android:visibility="gone"
+        tools:visibility="visible" />
+</FrameLayout>

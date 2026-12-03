@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 平板（≥600dp）：控件整体放大一档（规范 §13.4） -->
+<resources>
+    <dimen name="shutter_touch">104dp</dimen>
+    <dimen name="shutter_ring">84dp</dimen>
+    <dimen name="shutter_inner">66dp</dimen>
+    <dimen name="capture_row_height">112dp</dimen>
+    <dimen name="capture_row_compact">104dp</dimen>
+    <dimen name="template_strip_height">64dp</dimen>
+    <dimen name="thumb_size">64dp</dimen>
+    <dimen name="top_bar_height">64dp</dimen>
+</resources>

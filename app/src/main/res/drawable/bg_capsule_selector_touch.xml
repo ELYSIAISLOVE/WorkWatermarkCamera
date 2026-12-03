@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 主题内胶囊（分段按钮、字体芯片）：视图 48dp，视觉 32dp -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:bottom="@dimen/capsule_touch_inset"
+        android:drawable="@drawable/bg_capsule_selector"
+        android:top="@dimen/capsule_touch_inset" />
+</layer-list>

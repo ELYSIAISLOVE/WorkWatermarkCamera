@@ -1,22 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 由 assets/design/ui_icons/info.svg 生成（scripts/svg2vd.js），线宽 2dp、圆角端点；用 app:tint 着色 -->
+<!-- 统一线性图标：24dp 画布，2dp 线宽，圆角端点；颜色走语义令牌，实际着色由 tint 决定 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
     <path
-        android:pathData="M3,12 a9,9 0 1,0 18,0 a9,9 0 1,0 -18,0"
+        android:pathData="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z"
         android:fillColor="@android:color/transparent"
-        android:strokeColor="#FF000000"
+        android:strokeColor="@color/on_surface"
         android:strokeWidth="2"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
     <path
-        android:pathData="M12 10v6M12 7v1"
+        android:pathData="M12 11v5"
         android:fillColor="@android:color/transparent"
-        android:strokeColor="#FF000000"
+        android:strokeColor="@color/on_surface"
         android:strokeWidth="2"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
+    <path
+        android:pathData="M12 7.2a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4Z"
+        android:fillColor="@color/on_surface" />
 </vector>

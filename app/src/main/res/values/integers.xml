@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  设计令牌 · 动效与行为常量（规范 §12）
+  代码中的动画时长、队列上限、吸附半径等一律从这里读取，不写毫秒字面量。
+-->
+<resources>
+    <!-- 动效（毫秒） -->
+    <integer name="motion_instant">80</integer>
+    <integer name="motion_short">150</integer>
+    <integer name="motion_medium">220</integer>
+    <integer name="motion_long">300</integer>
+    <integer name="motion_return">250</integer>
+    <integer name="motion_theme_fade">200</integer>
+    <integer name="motion_focus_pulse">100</integer>
+
+    <!-- 停留时长（毫秒） -->
+    <integer name="flash_label_hold">1000</integer>
+    <integer name="focus_frame_hold">1500</integer>
+    <integer name="zoom_badge_hold">1000</integer>
+    <integer name="hint_bubble_hold">4000</integer>
+    <integer name="fastscroll_hide_delay">1500</integer>
+    <integer name="delete_undo_seconds">10</integer>
+
+    <!-- 行为 -->
+    <integer name="save_queue_max">10</integer>
+    <integer name="save_queue_warn">8</integer>
+    <integer name="shutter_min_interval">200</integer>
+    <integer name="sheet_initial_percent">58</integer>
+    <integer name="sheet_max_percent">90</integer>
+    <integer name="stagger_delay">60</integer>
+    <integer name="gallery_min_columns">3</integer>
+    <integer name="gallery_max_columns">8</integer>
+    <integer name="watermark_tick">1000</integer>
+    <integer name="preview_throttle">16</integer>
+    <integer name="check_badge_hold">600</integer>
+    <integer name="queue_full_hint_gap">1500</integer>
+    <integer name="permission_request_gap">300</integer>
+    <!-- 拖拽时水印卡片缩放系数，百分比表达：103 = 1.03 倍（R-04 不写字面量） -->
+    <integer name="card_drag_scale_percent">103</integer>
+</resources>

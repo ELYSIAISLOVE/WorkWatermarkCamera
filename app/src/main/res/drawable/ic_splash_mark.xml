@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 统一线性图标：108dp 画布，2dp 线宽，圆角端点；颜色走语义令牌，实际着色由 tint 决定 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <path android:pathData="M34 40h40a6 6 0 0 1 6 6v30a6 6 0 0 1-6 6H34a6 6 0 0 1-6-6V46a6 6 0 0 1 6-6Z"
+        android:strokeColor="@color/primary" android:strokeWidth="6" android:fillColor="@android:color/transparent" />
+    <path android:pathData="M54 50a11 11 0 1 0 0 22 11 11 0 0 0 0-22Z"
+        android:strokeColor="@color/primary" android:strokeWidth="6" android:fillColor="@android:color/transparent" />
+    <path android:pathData="M66 34v10M61 39h10" android:strokeColor="@color/primary" android:strokeWidth="6"
+        android:strokeLineCap="round" android:fillColor="@android:color/transparent" />
+</vector>

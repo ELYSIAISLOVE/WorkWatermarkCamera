@@ -1,35 +1,41 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- 基础主题：颜色全部走语义色，随 DayNight 切换（见 values-night/） -->
+    <!--
+      应用主题（规范 §3 / §13）：
+      - 颜色全部走语义令牌，浅深两套；
+      - 关闭厂商强制深色；
+      - 状态栏/导航栏透明，edge-to-edge 由页面按 insets 处理；
+      - 状态栏图标颜色逐页设置（见 MainActivity），这里不写死 windowLightStatusBar。
+    -->
     <style name="Theme.WatermarkCamera" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="colorPrimary">@color/color_primary</item>
-        <item name="colorPrimaryDark">@color/color_primary_dark</item>
-        <item name="colorAccent">@color/color_primary</item>
+        <item name="colorPrimary">@color/primary</item>
+        <item name="colorOnPrimary">@color/on_primary</item>
+        <item name="colorPrimaryContainer">@color/primary_container</item>
+        <item name="colorOnSurface">@color/on_surface</item>
+        <item name="colorOnSurfaceVariant">@color/on_surface_var</item>
+        <item name="colorSurface">@color/surface</item>
+        <item name="colorSurfaceVariant">@color/surface_variant</item>
+        <item name="colorOutline">@color/outline</item>
+        <item name="colorError">@color/error</item>
+        <item name="android:colorBackground">@color/bg</item>
+        <item name="android:windowBackground">@color/bg</item>
 
-        <!-- 背景：不再硬编码黑色，跟随主题 -->
-        <item name="android:windowBackground">@color/app_background</item>
-        <item name="android:colorBackground">@color/app_background</item>
-
-        <!-- 状态栏：edge-to-edge 下透明，由页面内容延伸（规范 §8） -->
-        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:statusBarColor">@color/transparent</item>
+        <item name="android:navigationBarColor">@color/transparent</item>
         <item name="android:windowTranslucentStatus">false</item>
-        <item name="android:windowLightStatusBar">true</item>
-
-        <!-- 导航栏 -->
-        <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowTranslucentNavigation">false</item>
-
-        <!-- 关闭厂商强制深色，避免取景区与水印预览被改色（规范 §8）。
-             该属性 API 29 起生效，低版本系统会忽略，故对 lint 声明意图。 -->
         <item name="android:forceDarkAllowed" tools:ignore="NewApi">false</item>
+        <item name="android:enforceNavigationBarContrast" tools:ignore="NewApi">false</item>
+        <item name="android:enforceStatusBarContrast" tools:ignore="NewApi">false</item>
 
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
 
-        <!-- 文字：跟随主题 -->
-        <item name="android:textColorPrimary">@color/app_on_surface</item>
-        <item name="android:textColorSecondary">@color/app_on_surface_secondary</item>
+        <item name="android:textColorPrimary">@color/on_surface</item>
+        <item name="android:textColorSecondary">@color/on_surface_var</item>
+        <item name="android:textColorHint">@color/on_surface_var</item>
+        <item name="materialAlertDialogTheme">@style/Theme.WM.AlertDialog</item>
     </style>
 
     <style name="Theme.WatermarkCamera.NoActionBar">
@@ -37,8 +43,28 @@
         <item name="windowNoTitle">true</item>
     </style>
 
+    <!-- 系统 Splash：背景=主题背景色，避免白闪/黑闪（规范 §14.2） -->
     <style name="Theme.WatermarkCamera.Splash" parent="Theme.WatermarkCamera">
-        <item name="android:windowBackground">@color/app_background</item>
+        <item name="android:windowBackground">@color/bg</item>
     </style>
 
+    <style name="Theme.WM.AlertDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="colorSurface">@color/surface_raised</item>
+        <item name="colorOnSurface">@color/on_surface</item>
+        <item name="colorPrimary">@color/primary</item>
+        <item name="android:textColorPrimary">@color/on_surface</item>
+        <item name="android:textColorSecondary">@color/on_surface_var</item>
+    </style>
+
+    <style name="Theme.WM.BottomSheetDialog" parent="ThemeOverlay.Material3.BottomSheetDialog">
+        <item name="bottomSheetStyle">@style/Widget.WM.BottomSheet</item>
+        <item name="android:windowBackground">@color/transparent</item>
+        <item name="android:statusBarColor">@color/transparent</item>
+        <item name="android:navigationBarColor">@color/transparent</item>
+    </style>
+
+    <style name="Widget.WM.BottomSheet" parent="Widget.Material3.BottomSheet.Modal">
+        <item name="android:background">@drawable/bg_sheet</item>
+        <item name="backgroundTint">@color/surface</item>
+    </style>
 </resources>

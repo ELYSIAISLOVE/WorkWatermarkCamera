@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 模板芯片：视图 48dp，视觉 36dp（上下各内缩 6dp） -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:bottom="@dimen/chip_touch_inset"
+        android:drawable="@drawable/bg_chip_template"
+        android:top="@dimen/chip_touch_inset" />
+</layer-list>

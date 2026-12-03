@@ -4,6 +4,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
+import android.annotation.SuppressLint
 
 /**
  * Simple iOS-like press scale animation for buttons.
@@ -13,6 +14,9 @@ object ViewAnim {
     private const val PRESS_SCALE = 0.94f
     private const val DURATION = 150L
 
+    // 这里刻意返回 false，让 View 自己的点击分发照常发生；
+    // 若在 ACTION_UP 里再调 performClick()，onClick 会被触发两次。
+    @SuppressLint("ClickableViewAccessibility")
     fun attachPressScale(view: View) {
         // 尊重系统「移除动画」设置（规范 §7）
         if (!Motion.enabled(view.context)) return

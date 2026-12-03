@@ -1,0 +1,327 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  水印面板（规范 §5）：底部弹层，三个 Tab —— 内容 / 样式 / 位置。
+  顶部实时预览卡由 WatermarkRenderer 直接绘制，与成片一致，不随 Tab 切换变化。
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/sheetRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_sheet"
+    android:orientation="vertical">
+
+    <!-- 把手 -->
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingTop="@dimen/space_2"
+        android:paddingBottom="@dimen/space_2">
+
+        <View
+            android:layout_width="@dimen/sheet_handle_width"
+            android:layout_height="@dimen/sheet_handle_height"
+            android:layout_gravity="center"
+            android:background="@drawable/bg_sheet_handle" />
+    </FrameLayout>
+
+    <!-- 实时预览卡 -->
+    <FrameLayout
+        android:id="@+id/previewCard"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/sheet_preview_height"
+        android:layout_marginStart="@dimen/page_margin"
+        android:layout_marginEnd="@dimen/page_margin">
+
+        <com.watermark.camera.ui.watermark.WatermarkPreviewView
+            android:id="@+id/previewView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@string/picker_preview_content_desc" />
+    </FrameLayout>
+
+    <!-- Tab 行 -->
+    <FrameLayout
+        android:id="@+id/tabBar"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/tab_height"
+        android:layout_marginTop="@dimen/space_2">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/page_margin"
+            android:paddingEnd="@dimen/page_margin">
+
+            <TextView
+                android:id="@+id/tabContentLabel"
+                style="@style/Widget.WM.TabLabel"
+                android:text="@string/picker_tab_content" />
+
+            <TextView
+                android:id="@+id/tabStyleLabel"
+                style="@style/Widget.WM.TabLabel"
+                android:text="@string/picker_tab_style" />
+
+            <TextView
+                android:id="@+id/tabPositionLabel"
+                style="@style/Widget.WM.TabLabel"
+                android:text="@string/picker_tab_position" />
+        </LinearLayout>
+
+        <View
+            android:id="@+id/tabIndicator"
+            android:layout_width="0dp"
+            android:layout_height="@dimen/tab_indicator_height"
+            android:layout_gravity="bottom"
+            android:background="@drawable/bg_tab_indicator" />
+    </FrameLayout>
+
+    <View style="@style/Widget.WM.Divider" />
+
+    <!-- Tab 内容 -->
+    <FrameLayout
+        android:id="@+id/tabContainer"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <ScrollView
+            android:id="@+id/tabContent"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:fillViewport="true"
+            android:visibility="visible">
+
+            <LinearLayout
+                android:id="@+id/contentForm"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingStart="@dimen/page_margin"
+                android:paddingTop="@dimen/space_4"
+                android:paddingEnd="@dimen/page_margin"
+                android:paddingBottom="@dimen/space_8" />
+        </ScrollView>
+
+        <ScrollView
+            android:id="@+id/tabStyle"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:fillViewport="true"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingStart="@dimen/page_margin"
+                android:paddingTop="@dimen/space_4"
+                android:paddingEnd="@dimen/page_margin"
+                android:paddingBottom="@dimen/space_8">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/picker_time_style"
+                    android:textAppearance="@style/TextAppearance.WM.Body.Medium" />
+
+                <HorizontalScrollView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_2"
+                    android:clipToPadding="false"
+                    android:scrollbars="none">
+
+                    <LinearLayout
+                        android:id="@+id/styleRow"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal" />
+                </HorizontalScrollView>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_6"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/picker_transparency"
+                        android:textAppearance="@style/TextAppearance.WM.Body" />
+
+                    <TextView
+                        android:id="@+id/tvTransparencyValue"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textAppearance="@style/TextAppearance.WM.Caption.Tabular"
+                        tools:text="80%" />
+                </LinearLayout>
+
+                <com.google.android.material.slider.Slider
+                    android:id="@+id/sliderTransparency"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:contentDescription="@string/picker_transparency"
+                    android:minHeight="@dimen/touch_target"
+                    android:valueFrom="30"
+                    android:valueTo="100"
+                    android:stepSize="1" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_4"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/picker_font_scale"
+                        android:textAppearance="@style/TextAppearance.WM.Body" />
+
+                    <TextView
+                        android:id="@+id/tvFontScaleValue"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textAppearance="@style/TextAppearance.WM.Caption.Tabular"
+                        tools:text="1.25×" />
+                </LinearLayout>
+
+                <com.google.android.material.slider.Slider
+                    android:id="@+id/sliderFontScale"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:contentDescription="@string/picker_font_scale"
+                    android:minHeight="@dimen/touch_target"
+                    android:valueFrom="0.5"
+                    android:valueTo="3"
+                    android:stepSize="0.05" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_6"
+                    android:text="@string/picker_font_family"
+                    android:textAppearance="@style/TextAppearance.WM.Body.Medium" />
+
+                <LinearLayout
+                    android:id="@+id/fontChips"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_2"
+                    android:orientation="horizontal" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="@dimen/settings_row_min"
+                    android:layout_marginTop="@dimen/space_4"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/picker_show_date"
+                            android:textAppearance="@style/TextAppearance.WM.Body" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/picker_show_date_hint"
+                            android:textAppearance="@style/TextAppearance.WM.Caption" />
+                    </LinearLayout>
+
+                    <com.google.android.material.switchmaterial.SwitchMaterial
+                        android:id="@+id/swShowDate"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minWidth="@dimen/touch_target"
+                        android:minHeight="@dimen/touch_target" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="@dimen/settings_row_min"
+                    android:layout_marginTop="@dimen/space_2"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/picker_gyroscope"
+                            android:textAppearance="@style/TextAppearance.WM.Body" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/picker_gyroscope_hint"
+                            android:textAppearance="@style/TextAppearance.WM.Caption" />
+                    </LinearLayout>
+
+                    <com.google.android.material.switchmaterial.SwitchMaterial
+                        android:id="@+id/swGyroscope"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minWidth="@dimen/touch_target"
+                        android:minHeight="@dimen/touch_target" />
+                </LinearLayout>
+            </LinearLayout>
+        </ScrollView>
+
+        <ScrollView
+            android:id="@+id/tabPosition"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:fillViewport="true"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingStart="@dimen/page_margin"
+                android:paddingTop="@dimen/space_4"
+                android:paddingEnd="@dimen/page_margin"
+                android:paddingBottom="@dimen/space_8">
+
+                <LinearLayout
+                    android:id="@+id/positionGrid"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_4"
+                    android:text="@string/picker_position_hint"
+                    android:textAppearance="@style/TextAppearance.WM.Caption" />
+            </LinearLayout>
+        </ScrollView>
+    </FrameLayout>
+</LinearLayout>

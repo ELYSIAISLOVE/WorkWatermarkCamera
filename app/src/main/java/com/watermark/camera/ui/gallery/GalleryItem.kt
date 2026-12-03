@@ -83,8 +83,6 @@ sealed class GalleryItem {
             return when {
                 sameYear && diff == 0 -> "今天"
                 sameYear && diff == 1 -> "昨天"
-                sameYear && cal.get(Calendar.YEAR) == now.get(Calendar.YEAR) ->
-                    SimpleDateFormat("M月d日", Locale.CHINA).format(Date(ts))
                 else -> SimpleDateFormat("yyyy年M月d日", Locale.CHINA).format(Date(ts))
             }
         }

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  叠层胶囊的触摸底：视图 48dp，视觉仍是 32dp（上下各内缩 8dp）。
+  规范 §4.3：其余按钮热区一律不小于 48dp，视觉尺寸不变。
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:bottom="@dimen/capsule_touch_inset"
+        android:drawable="@drawable/bg_overlay_capsule"
+        android:top="@dimen/capsule_touch_inset" />
+</layer-list>

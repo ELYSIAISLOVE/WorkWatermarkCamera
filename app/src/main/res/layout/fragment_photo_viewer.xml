@@ -1,0 +1,262 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 照片查看（规范 §7）：两种模式共用同一页面，仅标题栏入口与返回路径不同 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/viewerRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@null">
+
+    <ImageView
+        android:id="@+id/ivViewerPhoto"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:scaleType="fitCenter" />
+
+    <FrameLayout
+        android:id="@+id/viewerTopBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:background="@color/surface">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="@dimen/viewer_bar_height"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/space_1"
+            android:paddingEnd="@dimen/space_1">
+
+            <ImageButton
+                android:id="@+id/btnViewerBack"
+                style="@style/Widget.WM.IconButton"
+                android:contentDescription="@string/viewer_back"
+                android:src="@drawable/ic_ui_back" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/space_1"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tvViewerTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:singleLine="true"
+                    android:textAppearance="@style/TextAppearance.WM.Body.Medium"
+                    tools:text="2026年11月28日 周六 06:11" />
+
+                <LinearLayout
+                    android:id="@+id/lockedChip"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minHeight="@dimen/touch_target"
+                    android:clickable="true"
+                    android:contentDescription="@string/viewer_locked"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <ImageView
+                        android:layout_width="@dimen/icon_badge_16"
+                        android:layout_height="@dimen/icon_badge_16"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_ui_lock"
+                        app:tint="@color/on_surface_var" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="@dimen/space_1"
+                        android:text="@string/viewer_locked"
+                        android:textAppearance="@style/TextAppearance.WM.Caption" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/btnAllAlbums"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/touch_target"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:gravity="center"
+                android:paddingStart="@dimen/space_2"
+                android:paddingEnd="@dimen/space_2"
+                android:text="@string/action_open_album"
+                android:textAppearance="@style/TextAppearance.WM.Secondary.Medium"
+                android:textColor="@color/primary_text"
+                android:visibility="gone" />
+
+            <ImageButton
+                android:id="@+id/btnViewerMore"
+                style="@style/Widget.WM.IconButton"
+                android:contentDescription="@string/viewer_more"
+                android:src="@drawable/ic_ui_more_vert" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <LinearLayout
+        android:baselineAligned="false"
+        android:id="@+id/viewerBottomBar"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/viewer_bar_height"
+        android:layout_gravity="bottom"
+        android:background="@color/surface"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:id="@+id/btnViewerShare"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackground"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <ImageView
+                android:layout_width="@dimen/viewer_action_icon"
+                android:layout_height="@dimen/viewer_action_icon"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_ui_share"
+                app:tint="@color/on_surface" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/viewer_share"
+                android:textAppearance="@style/TextAppearance.WM.Caption" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/btnViewerVerify"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackground"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <ImageView
+                android:layout_width="@dimen/viewer_action_icon"
+                android:layout_height="@dimen/viewer_action_icon"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_ui_verify"
+                app:tint="@color/on_surface" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/viewer_verify"
+                android:textAppearance="@style/TextAppearance.WM.Caption" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/btnViewerInfo"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackground"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <ImageView
+                android:layout_width="@dimen/viewer_action_icon"
+                android:layout_height="@dimen/viewer_action_icon"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_ui_info"
+                app:tint="@color/on_surface" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/viewer_info"
+                android:textAppearance="@style/TextAppearance.WM.Caption" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/btnViewerDelete"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackground"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <ImageView
+                android:layout_width="@dimen/viewer_action_icon"
+                android:layout_height="@dimen/viewer_action_icon"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_ui_delete"
+                app:tint="@color/error" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/viewer_delete"
+                android:textAppearance="@style/TextAppearance.WM.Caption" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 验真结果卡：图标 + 文字 + 颜色三重表达，不只用颜色 -->
+    <LinearLayout
+        android:id="@+id/verifyResultCard"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:layout_marginStart="@dimen/page_margin"
+        android:layout_marginEnd="@dimen/page_margin"
+        android:layout_marginBottom="@dimen/viewer_bar_height"
+        android:background="@drawable/bg_card_raised"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:padding="@dimen/viewer_result_card_pad"
+        android:visibility="gone"
+        tools:visibility="visible">
+
+        <ImageView
+            android:id="@+id/ivVerifyIcon"
+            android:layout_width="@dimen/icon_28"
+            android:layout_height="@dimen/icon_28"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_ui_check_circle"
+            app:tint="@color/success" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/space_3"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvVerifyTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textAppearance="@style/TextAppearance.WM.Body.Medium"
+                tools:text="验真通过" />
+
+            <TextView
+                android:id="@+id/tvVerifyDesc"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textAppearance="@style/TextAppearance.WM.Secondary"
+                tools:text="未发现被改动的痕迹" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <ProgressBar
+        android:id="@+id/verifySpinner"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:indeterminateTint="@color/primary_text"
+        android:visibility="gone" />
+</FrameLayout>

@@ -7,7 +7,6 @@ import android.location.Geocoder
 import android.location.Location
 import android.location.GnssStatus
 import android.location.LocationManager
-import android.os.Build
 import android.os.Handler
 import java.util.concurrent.atomic.AtomicBoolean
 import android.os.Looper
@@ -82,7 +81,6 @@ class LocationRepositoryImpl @Inject constructor(
     @android.annotation.SuppressLint("MissingPermission")
     private fun startGnssMonitoring() {
         if (!hasLocationPermission()) return
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
         if (gnssCallback != null) return
         val cb = object : GnssStatus.Callback() {
             override fun onSatelliteStatusChanged(status: GnssStatus) {
@@ -92,6 +90,7 @@ class LocationRepositoryImpl @Inject constructor(
                     when (status.getConstellationType(i)) {
                         GnssStatus.CONSTELLATION_BEIDOU -> bds++
                         GnssStatus.CONSTELLATION_GPS -> gps++
+                        else -> Unit
                     }
                 }
                 beidouInView.set(bds > 0)

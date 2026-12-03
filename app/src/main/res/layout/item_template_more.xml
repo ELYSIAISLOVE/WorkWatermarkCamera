@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 模板条最右的「更多」芯片 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content"
+    android:layout_height="match_parent"
+    android:gravity="center_vertical">
+
+    <TextView
+        android:id="@+id/templateMore"
+        style="@style/Widget.WM.TemplateChip"
+        android:layout_marginEnd="@dimen/space_2"
+        android:background="@drawable/bg_chip_template"
+        android:drawablePadding="@dimen/space_1"
+        android:gravity="center"
+        android:minWidth="@dimen/template_more_min_width"
+        android:text="@string/template_strip_more" />
+</FrameLayout>

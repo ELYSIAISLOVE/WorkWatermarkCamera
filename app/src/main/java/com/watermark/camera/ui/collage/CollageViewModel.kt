@@ -88,23 +88,48 @@ class CollageViewModel @Inject constructor(
     )
 
     private val history = ArrayDeque<Snapshot>()
+    private val redoHistory = ArrayDeque<Snapshot>()
 
     private val _canUndo = MutableStateFlow(false)
     val canUndo: StateFlow<Boolean> = _canUndo.asStateFlow()
+
+    private val _canRedo = MutableStateFlow(false)
+    val canRedo: StateFlow<Boolean> = _canRedo.asStateFlow()
+
+    /** 有未保存改动时返回前需要确认（规范 §8.2）。 */
+    private val _isDirty = MutableStateFlow(false)
+    val isDirty: StateFlow<Boolean> = _isDirty.asStateFlow()
 
     /** 结构性改动（选图/换模板/背景/排序/删除）前留快照，最多保留 20 步。 */
     private fun pushHistory() {
         history.addLast(Snapshot(_selectedPhotos.value, _style.value, _selectedTemplate.value))
         while (history.size > 20) history.removeFirst()
+        redoHistory.clear()
         _canUndo.value = true
+        _canRedo.value = false
+        _isDirty.value = true
     }
 
     fun undo() {
         val snap = history.removeLastOrNull() ?: return
+        redoHistory.addLast(Snapshot(_selectedPhotos.value, _style.value, _selectedTemplate.value))
         _selectedPhotos.value = snap.photos
         _style.value = snap.style
         _selectedTemplate.value = snap.template
         _canUndo.value = history.isNotEmpty()
+        _canRedo.value = true
+        _isDirty.value = true
+    }
+
+    fun redo() {
+        val snap = redoHistory.removeLastOrNull() ?: return
+        history.addLast(Snapshot(_selectedPhotos.value, _style.value, _selectedTemplate.value))
+        _selectedPhotos.value = snap.photos
+        _style.value = snap.style
+        _selectedTemplate.value = snap.template
+        _canRedo.value = redoHistory.isNotEmpty()
+        _canUndo.value = true
+        _isDirty.value = true
     }
 
     // endregion
@@ -137,10 +162,12 @@ class CollageViewModel @Inject constructor(
 
     fun setSpacingPx(px: Int) {
         _style.value = _style.value.copy(spacingPx = px.coerceIn(0, 60))
+        _isDirty.value = true
     }
 
     fun setCornerRadiusPx(px: Float) {
         _style.value = _style.value.copy(cornerRadiusPx = px.coerceIn(0f, 64f))
+        _isDirty.value = true
     }
 
     fun setBackgroundColor(@androidx.annotation.ColorInt color: Int) {
@@ -305,6 +332,7 @@ class CollageViewModel @Inject constructor(
                 onSuccess = { uri ->
                     _collageResult.value = uri
                     _savedUri.value = uri
+                    _isDirty.value = false
                     Logger.i(TAG, "Collage created: $uri")
                 },
                 onFailure = { error ->

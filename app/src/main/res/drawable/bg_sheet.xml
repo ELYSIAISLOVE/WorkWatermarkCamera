@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 底部弹层：顶部 20dp 圆角，其余直角 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/surface" />
+    <corners android:topLeftRadius="@dimen/radius_large" android:topRightRadius="@dimen/radius_large" />
+</shape>

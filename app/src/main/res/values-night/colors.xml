@@ -1,13 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 设计令牌 · 颜色（深色，规范 §3.2）。仅覆盖随主题变化的语义色。 -->
 <resources>
-    <!-- 深色主题：与 values/colors.xml 中的语义色一一对应 -->
-    <color name="app_background">#FF101010</color>
-    <color name="app_surface">#FF1A1A1A</color>
-    <color name="app_surface_alt">#FF222222</color>
-    <color name="app_on_surface">#FFFFFFFF</color>
-    <color name="app_on_surface_secondary">#FFAAAAAA</color>
-    <color name="app_divider">#FF2A2A2A</color>
+    <color name="bg">#0E1013</color>
+    <color name="surface">#171A1F</color>
+    <color name="surface_raised">#20242B</color>
+    <color name="surface_variant">#262B33</color>
+    <color name="outline">#333944</color>
 
-    <color name="warning_container">#FF3A2A12</color>
-    <color name="on_warning_container">#FFFFC98A</color>
+    <color name="on_surface">#F2F4F7</color>
+    <color name="on_surface_var">#A3ABB8</color>
+    <color name="on_surface_dis">#61F2F4F7</color>
+
+    <color name="primary">#3D7BFF</color>
+    <color name="primary_text">#7FA8FF</color>
+    <color name="primary_container">#1B2B52</color>
+
+    <color name="success">#5AD37A</color>
+    <color name="warning">#FFC24D</color>
+    <color name="error">#FF6B72</color>
+
+
 </resources>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 变焦芯片（选中）：视图 48dp，圆点视觉 40dp（四周各内缩 4dp） -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:bottom="@dimen/zoom_chip_selected_inset"
+        android:drawable="@drawable/bg_zoom_chip_selected"
+        android:left="@dimen/zoom_chip_selected_inset"
+        android:right="@dimen/zoom_chip_selected_inset"
+        android:top="@dimen/zoom_chip_selected_inset" />
+</layer-list>

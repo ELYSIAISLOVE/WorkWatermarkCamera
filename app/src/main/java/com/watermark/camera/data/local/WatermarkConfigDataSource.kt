@@ -1,6 +1,7 @@
 package com.watermark.camera.data.local
 
 import android.content.Context
+import android.annotation.SuppressLint
 import android.content.SharedPreferences
 import com.watermark.camera.data.model.WatermarkConfig
 import com.watermark.camera.data.model.WatermarkPosition
@@ -62,6 +63,9 @@ class WatermarkConfigDataSource @Inject constructor(
      * @param config The configuration to save.
      * @return True if saved successfully.
      */
+    // commit() 而非 apply()：调用方需要真实的写入结果（返回值），且本函数已在 Dispatchers.IO
+    // 上执行，同步写入不会卡主线程。apply() 拿不到结果，会把「保存失败」误报成成功。
+    @SuppressLint("ApplySharedPref")
     suspend fun saveConfig(config: WatermarkConfig): Boolean = withContext(Dispatchers.IO) {
         try {
             val json = configToJson(config)
@@ -77,6 +81,7 @@ class WatermarkConfigDataSource @Inject constructor(
     /**
      * Reset configuration to defaults.
      */
+    @SuppressLint("ApplySharedPref")
     suspend fun resetConfig(): Boolean = withContext(Dispatchers.IO) {
         try {
             prefs.edit().remove(KEY_CONFIG).commit()

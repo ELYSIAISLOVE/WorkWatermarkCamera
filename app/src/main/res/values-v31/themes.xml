@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 系统 Splash（Android 12+）：背景取主题背景色，停留不超过系统默认时长 -->
+    <style name="Theme.WatermarkCamera.Splash" parent="Theme.WatermarkCamera">
+        <item name="android:windowSplashScreenBackground">@color/bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_mark</item>
+        <item name="android:windowSplashScreenAnimationDuration">@integer/motion_long</item>
+    </style>
+</resources>

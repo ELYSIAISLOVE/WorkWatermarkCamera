@@ -2,178 +2,256 @@
 <resources>
     <string name="app_name">水印相机</string>
 
-    <!-- Camera Screen -->
+    <!-- ===== 通用 ===== -->
+    <string name="action_back">返回</string>
+    <string name="action_close">关闭</string>
+    <string name="action_cancel">取消</string>
+    <string name="action_retry">重试</string>
+    <string name="action_go_settings">去设置</string>
+    <string name="action_undo">撤销</string>
+    <string name="action_delete">删除</string>
+    <string name="action_more">更多</string>
+    <string name="action_search">搜索</string>
+    <string name="action_exit">退出</string>
+    <string name="action_continue_wait">继续等待</string>
+    <string name="action_learn_more">了解</string>
+    <string name="action_open_album">全部相册</string>
+
+    <!-- ===== 相机页 ===== -->
     <string name="camera_title">水印相机</string>
-    <string name="btn_capture">拍照</string>
-    <string name="btn_gallery">相册</string>
-    <string name="btn_watermark">水印</string>
-    <string name="btn_collage">边拍边拼</string>
-    <string name="btn_settings">设置</string>
-    <string name="btn_verify">验真</string>
-
-    <!-- Watermark -->
-    <string name="watermark_default_title">工作记录</string>
-    <string name="watermark_no_location">未开启定位权限</string>
-    <string name="watermark_location_unknown">位置获取中…</string>
-
-    <!-- Settings -->
-    <string name="setting_watermark_template">水印模板</string>
-    <string name="setting_custom_fields">自定义字段</string>
-    <string name="setting_name">姓名/工号</string>
-    <string name="setting_project">项目名称</string>
-    <string name="setting_remark">备注信息</string>
-    <string name="setting_location">地点</string>
-    <string name="setting_transparency">透明度</string>
-    <string name="setting_font_size">字号</string>
-    <string name="setting_position">水印位置</string>
-    <string name="setting_position_auto">自动</string>
-    <string name="setting_gyroscope">陀螺仪自适应</string>
-    <string name="setting_reset">重置</string>
-    <string name="setting_save">保存</string>
-
-    <!-- Toast Messages -->
-    <string name="toast_photo_saved">照片已保存</string>
-    <string name="toast_permission_denied">权限被拒绝，部分功能不可用</string>
-    <string name="toast_camera_unavailable">相机被占用，请关闭其他应用后重试</string>
-    <string name="toast_storage_full">存储空间不足</string>
-    <string name="toast_processing">处理中…</string>
-
-    <!-- Verification -->
-    <string name="verify_title">照片验真</string>
-    <string name="verify_authentic">照片真实</string>
-    <string name="verify_tampered">照片可能被篡改</string>
-    <string name="verify_checking">正在验证…</string>
-
-    <!-- Collage -->
-    <string name="collage_title">拼图汇报</string>
-    <string name="collage_template_2">2张</string>
-    <string name="collage_template_4">4张</string>
-    <string name="collage_template_9">9张</string>
-    <string name="collage_template_long">长图</string>
-    <string name="collage_report_title_hint">工作汇报</string>
-    <string name="collage_report_date">日期</string>
-    <string name="collage_report_reporter">汇报人</string>
-    <string name="collage_save">保存拼图</string>
-    <string name="collage_cancel">取消</string>
-
-    <!-- Photo Detail -->
-    <string name="detail_title">照片详情</string>
-    <string name="detail_time">拍摄时间</string>
-    <string name="detail_device">设备</string>
-    <string name="detail_resolution">分辨率</string>
-    <string name="detail_location">位置</string>
-    <string name="detail_exposure">曝光参数</string>
-    <string name="detail_share">分享</string>
-    <string name="detail_delete">删除</string>
-
-    <!-- Flash -->
+    <string name="capture_content_desc">拍照</string>
+    <string name="thumb_content_desc">最近拍摄的照片</string>
+    <string name="thumb_empty">还没有照片</string>
+    <string name="flash_toggle">闪光灯，当前：%1$s</string>
+    <string name="flash_off">关闭</string>
     <string name="flash_auto">自动</string>
     <string name="flash_on">开启</string>
-    <string name="flash_off">关闭</string>
+    <string name="flash_label">闪光灯：%1$s</string>
+    <string name="status_content_desc">定位与时间状态：%1$s</string>
+    <string name="status_getting_location">正在获取位置</string>
+    <string name="status_normal">定位正常</string>
+    <string name="status_location_failed">定位失败</string>
+    <string name="status_location_denied">未开启定位权限</string>
+    <string name="status_offline">离线推算</string>
+    <string name="status_strip_location_failed">暂时无法获取位置，请到开阔处再试</string>
+    <string name="status_strip_offline">当前离线，时间按上次校准推算</string>
+    <string name="status_strip_low_light">光线较暗</string>
+    <string name="zoom_chip_content_desc">变焦 %1$s</string>
+    <string name="zoom_chip_05">0.5</string>
+    <string name="zoom_chip_1x">1×</string>
+    <string name="zoom_chip_2x">2×</string>
+    <string name="watermark_card_content_desc">水印卡片，当前模板：%1$s，双击编辑</string>
+    <string name="template_strip_edit">编辑水印</string>
+    <string name="template_strip_more">更多</string>
+    <string name="template_required_dot">有必填项未填写</string>
+    <string name="camera_permission_title">需要相机权限才能拍照</string>
+    <string name="camera_permission_desc">授权后可拍摄带水印的照片，照片只保存在本机。</string>
+    <string name="camera_permission_action">授权相机</string>
+    <string name="camera_error_title">相机暂时无法使用</string>
+    <string name="camera_error_desc">请关闭占用相机的应用后重试。</string>
+    <string name="queue_full">正在保存，请稍候</string>
+    <string name="save_failed">保存失败，请检查存储空间</string>
+    <string name="capture_failed">拍照失败，请重试</string>
+    <string name="exit_saving_title">照片正在保存</string>
+    <string name="exit_saving_message">%1$d 张照片正在保存，确定退出？</string>
+    <string name="hint_drag_watermark">按住拖动，可调整水印位置</string>
+    <string name="hint_fill_template">点击模板可填写内容</string>
+    <string name="low_light_turn_on">开补光</string>
 
-    <!-- Low light warning -->
-    <string name="low_light_warning">光线不足，建议开启闪光灯</string>
-    <string name="low_light_turn_on">开启</string>
+    <!-- ===== 水印徽标 / 卡片 ===== -->
+    <string name="time_badge_trusted">可信时间</string>
+    <string name="time_badge_offline">离线推算</string>
+    <string name="time_badge_device">设备时间</string>
+    <string name="location_loading">位置获取中…</string>
+    <string name="location_failed">位置获取失败</string>
+    <string name="location_denied">未开启定位权限</string>
+    <string name="watermark_time_why">时间由系统与授时校准自动记录，不能手动修改，以保证照片可核对。</string>
+    <string name="watermark_location_why">地点由定位自动记录，不能手动修改，以保证照片可核对。</string>
 
-    <!-- 权限（规范 §3：情境化授权） -->
-    <string name="permission_intro_title">开始前需要两项授权</string>
-    <string name="permission_intro_camera_title">相机</string>
-    <string name="permission_intro_camera_desc">用于拍摄工作留证照片</string>
-    <string name="permission_intro_location_title">位置</string>
-    <string name="permission_intro_location_desc">用于在水印上记录拍摄地点</string>
-    <string name="permission_intro_note">照片与位置只保存在本机，不会上传。不授权也能进入，但拍照与地点会受影响。</string>
-    <string name="permission_intro_continue">继续</string>
-    <string name="permission_intro_later">稍后再说</string>
-    <string name="permission_banner_camera">相机权限未开启，无法拍照</string>
-    <string name="permission_banner_location">位置权限未开启，水印不显示地点</string>
-    <string name="permission_banner_gallery">相册权限未开启，只能看到本应用拍摄的照片</string>
-    <string name="permission_go_settings">去设置</string>
-
-    <!-- 提示（规范 §7：成功轻提示 / 待处理 Snackbar / 破坏性确认框） -->
-    <string name="feedback_retry">重试</string>
-    <string name="feedback_verify_in_gallery">请在相册中打开照片进行验真</string>
-    <string name="feedback_invalid_photo">照片无法打开</string>
-    <string name="feedback_photo_deleted">已删除</string>
-    <string name="feedback_settings_saved">设置已保存</string>
-    <string name="feedback_settings_reset">已恢复默认设置</string>
-    <string name="feedback_collage_open_failed">无法打开拼图</string>
-    <string name="feedback_gallery_open_failed">无法打开相册</string>
-
-    <!-- 控件与无障碍（规范 §4 控件规格） -->
-    <string name="flash_toggle">补光灯</string>
-    <string name="switch_camera">切换前后摄像头</string>
-    <string name="capture_hint">拍照</string>
-    <string name="queue_processing">正在保存 %1$d 张</string>
-    <string name="queue_failed">有照片保存失败</string>
-    <string name="gallery_columns">调整列数</string>
-    <string name="gallery_empty">相册为空</string>
-    <string name="gallery_back">返回</string>
-    <string name="btn_close">关闭</string>
-
-    <!-- 相册删除撤销（规范 §6） -->
-    <string name="gallery_delete_confirm_title">删除照片</string>
-    <string name="gallery_delete_confirm_message">确定删除所选 %1$d 张照片？</string>
-    <string name="gallery_delete_undo">撤销</string>
-    <string name="gallery_delete_done">已删除 %1$d 张</string>
-    <string name="gallery_delete_partial">成功 %1$d 张，失败 %2$d 张</string>
-
-    <!-- 详情页（规范 §6） -->
-    <string name="detail_locked">已锁定，不可编辑</string>
-    <string name="detail_share_original">带水印原图</string>
-    <string name="detail_share_with_report">附带验真说明</string>
-    <string name="detail_share_title">分享方式</string>
-    <string name="detail_evidence_toggle">证据细节</string>
-
-    <!-- 拼图（规范 §6） -->
-    <string name="collage_undo">撤销</string>
-    <string name="collage_saving">正在保存…</string>
-    <string name="collage_empty_hint">点「选图」开始拼图</string>
-
-    <!-- 设置页（规范 §3：拍摄 / 水印 / 时间与地点 / 关于） -->
-    <string name="settings_title">设置</string>
-    <string name="settings_group_capture">拍摄</string>
-    <string name="settings_group_watermark">水印</string>
-    <string name="settings_group_time_location">时间与地点</string>
-    <string name="settings_group_about">关于</string>
-    <string name="settings_theme">外观</string>
-    <string name="settings_theme_system">跟随系统</string>
-    <string name="settings_theme_light">浅色</string>
-    <string name="settings_theme_dark">深色</string>
-    <string name="settings_capture_hint">相机取景区始终为深色，不随外观变化。</string>
-    <string name="settings_template_unknown">未选择模板</string>
-    <string name="settings_open_watermark_editor">编辑水印</string>
-    <string name="settings_watermark_hint">水印只包含时间、地点与自定义内容三类信息，可在面板里调整样式与位置。</string>
-    <string name="settings_location_precise">定位：精确位置已授权</string>
-    <string name="settings_location_approximate">定位：仅大致位置</string>
-    <string name="settings_location_denied">定位：未授权，水印不显示地点</string>
-    <string name="settings_time_hint">拍摄时间优先使用联网授时；离线时按上次校准推算，并在水印上标明来源。</string>
-    <string name="settings_version">版本 %1$s</string>
-    <string name="settings_version_placeholder">版本</string>
-    <string name="settings_privacy">照片与位置只保存在本机，应用不上传任何内容。</string>
-    <string name="settings_license">本应用以 MIT 许可发布。</string>
-    <string name="settings_keep_screen_on">保持屏幕常亮</string>
-    <string name="settings_keep_screen_on_hint">拍摄时屏幕不自动熄灭，避免低头看图纸时锁屏。</string>
-
-    <!-- 水印编辑面板（规范 §5） -->
-    <string name="picker_tab_template">模板</string>
+    <!-- ===== 水印面板 ===== -->
     <string name="picker_tab_content">内容</string>
     <string name="picker_tab_style">样式</string>
     <string name="picker_tab_position">位置</string>
-    <string name="picker_content_hint">时间必填（由应用自动记录，不可修改）；地点与自定义内容为可选。每个模板的填写内容独立保存。</string>
-    <string name="picker_custom_title_hint">输入水印标题</string>
+    <string name="picker_preview_content_desc">水印实时预览</string>
     <string name="picker_clear">清除</string>
+    <string name="picker_required_hint">请填写</string>
+    <string name="picker_time_row">时间</string>
+    <string name="picker_location_row">地点</string>
     <string name="picker_time_style">时间样式</string>
+    <string name="picker_transparency">透明度</string>
+    <string name="picker_font_scale">字号</string>
     <string name="picker_font_family">字体</string>
     <string name="picker_show_date">显示日期</string>
-    <string name="picker_gyroscope">横拍时水印文字保持正向</string>
-    <string name="picker_position_hint">在相机页直接拖动水印卡片即可调整位置，靠近中线会自动吸附。</string>
-    <string name="picker_field_required">必填</string>
-    <string name="picker_field_optional">可选</string>
-    <string name="picker_done">完成</string>
-    <string name="picker_fields_title">显示哪些字段（时间必填，其余可选）</string>
-    <string name="picker_time_required_row">时间（必填）— 由应用在按下快门时自动记录，不可修改或关闭</string>
-    <string name="picker_field_optional_with_label">%1$s（可选）</string>
+    <string name="picker_show_date_hint">关闭后卡片仍显示时间，只隐藏日期行。</string>
+    <string name="picker_gyroscope">跟随陀螺仪</string>
+    <string name="picker_gyroscope_hint">横拍时水印文字保持正向，贴重力方向。</string>
+    <string name="picker_position_hint">也可以在取景区里直接拖动水印</string>
+    <string name="picker_all_templates">全部模板</string>
+    <string name="picker_template_selected">已选择</string>
+    <string name="style_default">默认</string>
+    <string name="style_digital_tube">数码管</string>
+    <string name="style_flip_calendar">翻页</string>
+    <string name="style_retro_slash">汉字</string>
+    <string name="font_system">默认</string>
+    <string name="font_mono">等宽</string>
+    <string name="font_serif">衬线</string>
+    <string name="style_card_content_desc">时间样式：%1$s</string>
+    <string name="percent_format">%1$d%%</string>
+    <string name="scale_format">%1$.2f×</string>
+
+    <!-- ===== 状态详情 ===== -->
+    <string name="status_detail_title">拍摄状态</string>
+    <string name="status_detail_address">地址</string>
+    <string name="status_detail_lat_lng">经纬度</string>
+    <string name="status_detail_accuracy">定位精度</string>
+    <string name="status_detail_altitude">海拔</string>
+    <string name="status_detail_time_source">时间来源</string>
+    <string name="status_detail_clock_offset">时钟偏差</string>
+    <string name="status_detail_last_sync">上次校准时间</string>
+    <string name="status_detail_unknown">—</string>
+
+    <!-- ===== 相册 ===== -->
+    <string name="gallery_title">相册</string>
+    <string name="gallery_search_hint">搜索地点或模板</string>
+    <string name="gallery_empty_title">还没有照片</string>
+    <string name="gallery_empty_desc">拍摄的照片会按日期保存在这里。</string>
+    <string name="gallery_empty_action">去拍照</string>
+    <string name="gallery_selected_count">已选 %1$d</string>
+    <string name="gallery_select_all">全选</string>
+    <string name="gallery_delete_title">删除照片</string>
+    <string name="gallery_delete_message">删除 %1$d 张照片？删除后可在 %2$d 秒内撤销</string>
+    <string name="gallery_deleted">已删除 %1$d 张照片</string>
+    <string name="gallery_collage">拼图</string>
+    <string name="gallery_share">分享</string>
+    <string name="gallery_permission_rationale">需要照片权限才能读取本机相册，仅用于浏览与分享照片。</string>
+    <string name="gallery_permission_continue">继续</string>
+    <string name="gallery_more_menu">更多操作</string>
+    <string name="gallery_toolbar_close">退出多选</string>
+    <string name="gallery_collage_limit">请选择 2 至 9 张照片</string>
+    <string name="gallery_share_limit">请选择要分享的照片</string>
+
+    <!-- ===== 照片查看 ===== -->
+    <string name="viewer_back">返回</string>
+    <string name="viewer_title_format">%1$s</string>
+    <string name="viewer_locked">已锁定</string>
+    <string name="viewer_locked_explain">这张照片不支持编辑，以保证内容真实。</string>
+    <string name="viewer_share">分享</string>
+    <string name="viewer_verify">验真</string>
+    <string name="viewer_info">信息</string>
+    <string name="viewer_delete">删除</string>
+    <string name="viewer_more">更多操作</string>
+    <string name="viewer_info_title">照片信息</string>
+    <string name="viewer_info_time">时间</string>
+    <string name="viewer_info_lat_lng">经纬度</string>
+    <string name="viewer_info_altitude">海拔</string>
+    <string name="viewer_info_custom">自定义内容</string>
+    <string name="viewer_info_template">拍摄模板</string>
+    <string name="viewer_info_resolution">分辨率与文件大小</string>
+    <string name="viewer_evidence_details">证据细节</string>
+    <string name="viewer_evidence_time_source">时间来源说明</string>
+    <string name="viewer_evidence_offset">时钟偏差</string>
+    <string name="viewer_evidence_digest">校验摘要</string>
+    <string name="viewer_verify_authentic">验真通过</string>
+    <string name="viewer_verify_authentic_desc">未发现被改动的痕迹</string>
+    <string name="viewer_verify_tampered">可能被篡改</string>
+    <string name="viewer_verify_tampered_desc">时间或来源信息与记录不一致</string>
+    <string name="viewer_verify_unknown">无法验证</string>
+    <string name="viewer_verify_unknown_desc">缺少验真信息（可能是旧版本拍摄的照片）</string>
+    <string name="viewer_share_original">分享照片</string>
+    <string name="viewer_share_with_report">分享照片与验真说明</string>
+    <string name="viewer_share_title">水印相机照片</string>
+    <string name="viewer_delete_message">删除这张照片？删除后可在 %1$d 秒内撤销</string>
+    <string name="viewer_share_failed">无法分享，文件可能已被删除</string>
+    <string name="viewer_verify_failed">验真未完成，请重试</string>
+
+    <!-- ===== 拼图 ===== -->
+    <string name="collage_title">拼图</string>
+    <string name="collage_undo">撤销</string>
+    <string name="collage_redo">重做</string>
+    <string name="collage_preview_desc">拼图预览</string>
     <string name="collage_spacing">间距</string>
     <string name="collage_radius">圆角</string>
-    <string name="collage_background">背景</string>
+    <string name="collage_save">保存</string>
+    <string name="collage_share">分享</string>
+    <string name="collage_saved">已保存到相册</string>
+    <string name="collage_discard_title">放弃拼图改动？</string>
+    <string name="collage_discard_message">返回后本次调整不会保留。</string>
+    <string name="collage_discard_confirm">放弃</string>
+    <string name="collage_discard_keep">继续编辑</string>
+    <string name="collage_secondary_note">拼图为二次合成，不含验真信息</string>
+    <string name="collage_empty_hint">请先从相册选择 2 至 9 张照片</string>
+    <string name="collage_template_2">双图并排</string>
+    <string name="collage_template_4">四宫格</string>
+    <string name="collage_template_9">九宫格</string>
+    <string name="collage_template_long">竖向长图</string>
+    <string name="collage_value_spacing">%1$d</string>
+    <string name="collage_value_radius">%1$d</string>
+
+    <!-- ===== 设置 ===== -->
+    <string name="settings_title">设置</string>
+    <!-- 相机页图标按钮的可访问名称（TalkBack 必需，规范 A-01） -->
+    <string name="camera_open_settings">打开设置</string>
+    <string name="camera_switch_camera">切换前后摄像头</string>
+    <string name="settings_group_appearance">外观</string>
+    <string name="settings_group_capture">拍摄</string>
+    <string name="settings_group_time_location">时间与地点</string>
+    <string name="settings_group_about">关于</string>
+    <string name="settings_theme">主题</string>
+    <string name="settings_theme_system">跟随系统</string>
+    <string name="settings_theme_light">浅色</string>
+    <string name="settings_theme_dark">深色</string>
+    <string name="settings_keep_screen_on">保持屏幕常亮</string>
+    <string name="settings_keep_screen_on_hint">拍摄时屏幕不自动熄灭。</string>
+    <string name="settings_grid">网格线</string>
+    <string name="settings_grid_hint">在取景区显示三分构图线。</string>
+    <string name="settings_haptics">触感反馈</string>
+    <string name="settings_haptics_hint">拍照、吸附与切换模板时给出轻微振动。</string>
+    <string name="settings_shutter_sound">快门声</string>
+    <string name="settings_shutter_sound_hint">遵循系统静音与勿扰设置。</string>
+    <string name="settings_time_state">时间状态</string>
+    <string name="settings_time_source">来源：%1$s</string>
+    <string name="settings_time_last_sync">上次校准：%1$s</string>
+    <string name="settings_time_offset">时钟偏差：%1$s</string>
+    <string name="settings_location_state">定位状态</string>
+    <string name="settings_location_precise">精确位置</string>
+    <string name="settings_location_approximate">大致位置</string>
+    <string name="settings_location_denied">未授权</string>
+    <string name="settings_calibrate_now">立即校准</string>
+    <string name="settings_version">版本 %1$s</string>
+    <string name="settings_privacy">隐私说明</string>
+    <string name="settings_license">开源许可</string>
+    <string name="settings_about_desc">照片与位置只保存在本机，应用不上传任何内容。</string>
+    <string name="settings_time_hint">拍摄时间优先使用联网授时，离线时按上次校准推算，并在水印上标明来源。</string>
+    <string name="settings_never">从未校准</string>
+    <string name="settings_seconds">%1$d 秒</string>
+
+    <!-- ===== 二级页 ===== -->
+    <string name="info_about_title">关于</string>
+    <string name="info_privacy_title">隐私说明</string>
+    <string name="info_license_title">开源许可</string>
+    <string name="info_about_body">水印相机用于工程、物业、巡检与考勤的工作留证。照片上的时间、地点与自定义内容在拍摄时直接写入图片，并同时写入可校验的证据信息。</string>
+    <string name="info_privacy_body">相机、位置与相册权限只用于拍摄、记录地点与浏览本机照片。照片、位置与证据信息只保存在本机，不上传服务器，也不与第三方共享。你可以随时在系统设置中撤销授权。</string>
+    <string name="info_license_body">本应用以 MIT 许可发布。使用的开源组件包括 AndroidX、CameraX、Hilt、Room、高德定位与 Google Play Services Location，许可文本随组件发布。</string>
+
+    <!-- ===== 权限 ===== -->
+    <string name="permission_intro_title">开始前需要两项授权</string>
+    <string name="permission_intro_camera_title">相机</string>
+    <string name="permission_intro_camera_desc">用于拍摄照片</string>
+    <string name="permission_intro_location_title">位置</string>
+    <string name="permission_intro_location_desc">用于在水印中显示拍摄地点</string>
+    <string name="permission_intro_note">照片与位置只保存在本机，不会上传。不授权也能进入，但拍照与地点会受影响。</string>
+    <string name="permission_intro_continue">继续</string>
+    <string name="permission_intro_later">稍后再说</string>
+    <string name="permission_banner_location">未开启定位权限，水印将不显示地点</string>
+    <string name="permission_banner_gallery">相册权限未开启，只能看到本应用拍摄的照片</string>
+    <string name="permission_go_settings">去设置</string>
+
+    <!-- ===== 反馈 ===== -->
+    <string name="feedback_invalid_photo">照片无法打开</string>
+    <string name="feedback_settings_saved">设置已保存</string>
+
+    <!-- 旧键保留（避免既有模块引用缺失） -->
+    <string name="watermark_preview_location">上海市浦东新区世纪大道 100 号</string>
+    <string name="watermark_preview_desc">水印预览</string>
+    <string name="gallery_columns">每行显示</string>
 </resources>

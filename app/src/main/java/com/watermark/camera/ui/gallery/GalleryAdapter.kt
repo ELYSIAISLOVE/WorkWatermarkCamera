@@ -2,8 +2,8 @@ package com.watermark.camera.ui.gallery
 
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.ViewGroup
-import android.widget.TextView
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.ListAdapter
@@ -11,28 +11,26 @@ import androidx.recyclerview.widget.RecyclerView
 import com.watermark.camera.R
 import com.watermark.camera.databinding.ItemGalleryHeaderBinding
 import com.watermark.camera.databinding.ItemPhotoGridBinding
+import com.watermark.camera.util.Motion
+import com.watermark.camera.util.dimenPx
+import com.watermark.camera.util.formatDateTimeCn
 
 /**
- * 相册网格适配器：日期分组头 + 照片。
- *
- * 相比旧实现（审计 C6）：
- * - 缩略图走 [ThumbnailLoader]，带 LRU 缓存与按条目取消，不再闪烁与重复解码；
- * - 不再先 `setImageDrawable(null)` 再异步填充；
- * - 分组头通过 [spanSizeLookup] 占满整行。
+ * 相册网格适配器（规范 §6.2 / §6.3）：
+ * 日期分组头占满一行；照片正方形，8dp 圆角；多选时 0.92 缩放 + 左上角对勾。
  */
 class GalleryAdapter(
-    private val onPhotoClick: (String) -> Unit
+    private val onPhotoClick: (String) -> Unit,
+    private val onPhotoLongPress: (String) -> Unit
 ) : ListAdapter<GalleryItem, RecyclerView.ViewHolder>(DiffCallback()) {
 
     companion object {
         private const val TYPE_HEADER = 0
         private const val TYPE_PHOTO = 1
-
         private const val PAYLOAD_SELECTION = "selection"
         private const val PAYLOAD_SIZE = "size"
     }
 
-    /** 所有照片都按正方形展示，列数变化时据此设置格子高度。 */
     var cellSizePx: Int = 0
         set(value) {
             if (field == value) return
@@ -42,12 +40,9 @@ class GalleryAdapter(
 
     private var multiSelect = false
 
-    /** 供 GridLayoutManager 使用：分组头占满一行。 */
     fun spanSizeLookup(spanCount: Int) = object : GridLayoutManager.SpanSizeLookup() {
-        override fun getSpanSize(position: Int): Int = when (getItemViewType(position)) {
-            TYPE_HEADER -> spanCount
-            else -> 1
-        }
+        override fun getSpanSize(position: Int): Int =
+            if (getItemViewType(position) == TYPE_HEADER) spanCount else 1
     }
 
     fun setMultiSelect(enabled: Boolean) {
@@ -88,12 +83,8 @@ class GalleryAdapter(
         }
         if (holder is PhotoHolder) {
             val item = getItem(position) as? GalleryItem.Photo ?: return
-            if (payloads.contains(PAYLOAD_SIZE)) {
-                holder.applyCellSize(cellSizePx)
-            }
-            if (payloads.contains(PAYLOAD_SELECTION)) {
-                holder.applySelection(item, multiSelect)
-            }
+            if (payloads.contains(PAYLOAD_SIZE)) holder.applyCellSize(cellSizePx)
+            if (payloads.contains(PAYLOAD_SELECTION)) holder.applySelection(item, multiSelect)
         }
     }
 
@@ -102,14 +93,11 @@ class GalleryAdapter(
         super.onViewRecycled(holder)
     }
 
-    // region ViewHolders
-
     private class HeaderHolder(
         private val binding: ItemGalleryHeaderBinding
     ) : RecyclerView.ViewHolder(binding.root) {
         fun bind(item: GalleryItem.Header) {
-            binding.tvHeaderLabel.text = item.label
-            binding.tvHeaderCount.text = "${item.count} 张"
+            binding.tvDateHeader.text = item.label
         }
     }
 
@@ -118,68 +106,78 @@ class GalleryAdapter(
     ) : RecyclerView.ViewHolder(binding.root) {
 
         private var boundUri: String? = null
+        private val radius = binding.root.context.dimenPx(R.dimen.gallery_corner_radius).toFloat()
+
+        init {
+            binding.ivPhoto.outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: android.graphics.Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, radius)
+                }
+            }
+            binding.ivPhoto.clipToOutline = true
+            val gap = binding.root.context.dimenPx(R.dimen.gallery_gap) / 2
+            binding.root.setPadding(gap, gap, gap, gap)
+        }
 
         fun bind(item: GalleryItem.Photo, multiSelect: Boolean, cellSize: Int) {
-            boundUri = item.entity.uri
-            binding.ivThumbnail.setImageDrawable(null)
+            val uri = item.entity.uri
+            boundUri = uri
+            binding.ivPhoto.setImageDrawable(null)
             applyCellSize(cellSize)
             applySelection(item, multiSelect)
 
-            val uri = item.entity.uri
+            // 无障碍：网格里的每一格都必须能被读出来（规范 A-0x），
+            // 否则 TalkBack 只能报“图片”，用户无法区分照片。
+            binding.root.contentDescription = formatDateTimeCn(item.entity.timestamp)
+
             ThumbnailLoader.load(binding.root.context, uri) { bitmap ->
-                // 回调回来时该 holder 可能已绑定别的照片
-                if (boundUri == uri) {
-                    binding.ivThumbnail.setImageBitmap(bitmap)
-                }
+                if (boundUri == uri) binding.ivPhoto.setImageBitmap(bitmap)
             }
 
             binding.root.setOnClickListener { onPhotoClick(uri) }
             binding.root.setOnLongClickListener {
-                onPhotoClick(uri)
+                onPhotoLongPress(uri)
                 true
             }
         }
 
         fun applyCellSize(cellSize: Int) {
             if (cellSize <= 0) return
-            for (v in listOf(binding.ivThumbnail, binding.viewSelectionFrame, binding.viewSelectionOverlay)) {
-                val lp = v.layoutParams
-                if (lp.height != cellSize) {
-                    lp.height = cellSize
-                    v.layoutParams = lp
-                }
+            val lp = binding.root.layoutParams
+            if (lp.height != cellSize) {
+                lp.height = cellSize
+                binding.root.layoutParams = lp
             }
         }
 
         fun applySelection(item: GalleryItem.Photo, multiSelect: Boolean) {
             val selected = multiSelect && item.selected
-            binding.viewSelectionFrame.visibility = if (selected) View.VISIBLE else View.GONE
-            binding.viewSelectionOverlay.visibility = if (selected) View.VISIBLE else View.GONE
-            binding.tvSelectionIndex.visibility = if (selected) View.VISIBLE else View.GONE
-            if (selected) {
-                (binding.tvSelectionIndex as TextView).text = item.selectionIndex.toString()
-            }
-            binding.ivThumbnail.alpha = if (multiSelect && !selected) 0.55f else 1f
+            val context = binding.root.context
+            val duration = Motion.duration(context, R.integer.motion_short)
+            binding.root.animate().cancel()
+            binding.root.animate().scaleX(if (selected) 0.92f else 1f)
+                .scaleY(if (selected) 0.92f else 1f)
+                .setDuration(duration)
+                .start()
+            binding.ivCheck.visibility = if (selected) View.VISIBLE else View.GONE
+            binding.selectionScrim.visibility = if (selected) View.VISIBLE else View.GONE
         }
 
         fun release() {
             boundUri?.let { ThumbnailLoader.cancel(it) }
             boundUri = null
-            binding.ivThumbnail.setImageDrawable(null)
+            binding.ivPhoto.setImageDrawable(null)
         }
     }
 
-    // endregion
-
     private class DiffCallback : DiffUtil.ItemCallback<GalleryItem>() {
-        override fun areItemsTheSame(oldItem: GalleryItem, newItem: GalleryItem): Boolean =
-            when {
-                oldItem is GalleryItem.Header && newItem is GalleryItem.Header ->
-                    oldItem.key == newItem.key
-                oldItem is GalleryItem.Photo && newItem is GalleryItem.Photo ->
-                    oldItem.entity.uri == newItem.entity.uri
-                else -> false
-            }
+        override fun areItemsTheSame(oldItem: GalleryItem, newItem: GalleryItem): Boolean = when {
+            oldItem is GalleryItem.Header && newItem is GalleryItem.Header ->
+                oldItem.key == newItem.key
+            oldItem is GalleryItem.Photo && newItem is GalleryItem.Photo ->
+                oldItem.entity.uri == newItem.entity.uri
+            else -> false
+        }
 
         override fun areContentsTheSame(oldItem: GalleryItem, newItem: GalleryItem): Boolean =
             oldItem == newItem

@@ -1,37 +1,237 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  设计令牌 · 字阶与控件样式（规范 §3.3 / §3.6）
+  全工程只有五档字阶：Headline / Title / Body / Secondary / Caption。
+  字重只用 Regular（sans-serif）与 Medium（sans-serif-medium）。
+-->
 <resources>
-    <!-- 设置页排版（规范 §7：4dp 栅格、四档字号） -->
-    <style name="SettingsGroupTitle">
-        <item name="android:layout_width">match_parent</item>
-        <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_marginTop">24dp</item>
-        <item name="android:layout_marginBottom">4dp</item>
-        <item name="android:textColor">@color/app_on_surface_secondary</item>
-        <item name="android:textSize">14sp</item>
+
+    <style name="Widget.WM" parent="" />
+
+    <!-- ===== 字阶 ===== -->
+    <style name="TextAppearance.WM.Headline" parent="android:style/TextAppearance.Material.Headline">
+        <item name="android:textSize">22sp</item>
+        <item name="android:lineSpacingExtra">8sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textColor">@color/on_surface</item>
     </style>
 
-    <style name="SettingsRowLabel">
-        <item name="android:layout_width">match_parent</item>
-        <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_marginTop">8dp</item>
-        <item name="android:lineSpacingMultiplier">1.4</item>
-        <item name="android:textColor">@color/app_on_surface</item>
+    <style name="TextAppearance.WM.Title" parent="android:style/TextAppearance.Material.Title">
+        <item name="android:textSize">20sp</item>
+        <item name="android:lineSpacingExtra">8sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textColor">@color/on_surface</item>
+    </style>
+
+    <style name="TextAppearance.WM.Body" parent="android:style/TextAppearance.Material.Body1">
         <item name="android:textSize">16sp</item>
+        <item name="android:lineSpacingExtra">8sp</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textColor">@color/on_surface</item>
     </style>
 
-    <style name="SettingsHint">
+    <style name="TextAppearance.WM.Body.Medium">
+        <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
+
+    <style name="TextAppearance.WM.Secondary" parent="android:style/TextAppearance.Material.Body2">
+        <item name="android:textSize">14sp</item>
+        <item name="android:lineSpacingExtra">6sp</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textColor">@color/on_surface_var</item>
+    </style>
+
+    <style name="TextAppearance.WM.Secondary.Medium">
+        <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
+
+    <style name="TextAppearance.WM.Caption" parent="android:style/TextAppearance.Material.Caption">
+        <item name="android:textSize">12sp</item>
+        <item name="android:lineSpacingExtra">4sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textColor">@color/on_surface_var</item>
+    </style>
+
+    <!-- 会跳动的数字用等宽数字，避免时间、倍数、计数抖动 -->
+    <style name="TextAppearance.WM.Caption.Tabular">
+        <item name="android:fontFeatureSettings">tnum</item>
+    </style>
+
+    <style name="TextAppearance.WM.Title.Tabular">
+        <item name="android:fontFeatureSettings">tnum</item>
+    </style>
+
+    <style name="TextAppearance.WM.Body.Tabular">
+        <item name="android:fontFeatureSettings">tnum</item>
+    </style>
+
+    <!-- ===== 图标按钮：48dp 热区，图标 24dp ===== -->
+    <style name="Widget.WM.IconButton">
+        <item name="android:layout_width">@dimen/touch_target</item>
+        <item name="android:layout_height">@dimen/touch_target</item>
+        <item name="android:padding">@dimen/icon_button_padding</item>
+        <item name="android:background">?attr/selectableItemBackgroundBorderless</item>
+        <item name="android:scaleType">centerInside</item>
+        <item name="tint">@color/on_surface</item>
+        <item name="android:contentDescription">@null</item>
+    </style>
+
+    <!-- 叠在画面上的图标按钮：深色半透明底 + 白图标 -->
+    <style name="Widget.WM.IconButton.Overlay">
+        <item name="android:background">@drawable/bg_overlay_icon</item>
+        <item name="tint">@color/overlay_on</item>
+    </style>
+
+    <!-- 叠层胶囊（比例、状态、变焦倍数） -->
+    <style name="Widget.WM.OverlayCapsule">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">@dimen/touch_target</item>
+        <item name="android:background">@drawable/bg_overlay_capsule_touch</item>
+        <item name="android:gravity">center</item>
+        <item name="android:minWidth">@dimen/touch_target</item>
+        <item name="android:paddingStart">@dimen/space_3</item>
+        <item name="android:paddingEnd">@dimen/space_3</item>
+        <item name="android:textAppearance">@style/TextAppearance.WM.Caption</item>
+        <item name="android:textColor">@color/overlay_on</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+
+    <!-- 主题内胶囊（分段按钮、字体芯片） -->
+    <style name="Widget.WM.Capsule">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">@dimen/touch_target</item>
+        <item name="android:background">@drawable/bg_capsule_selector_touch</item>
+        <item name="android:gravity">center</item>
+        <item name="android:minWidth">@dimen/touch_target</item>
+        <item name="android:paddingStart">@dimen/space_3</item>
+        <item name="android:paddingEnd">@dimen/space_3</item>
+        <item name="android:textAppearance">@style/TextAppearance.WM.Secondary</item>
+        <item name="android:textColor">@color/on_surface</item>
+    </style>
+
+    <!-- 模板条芯片 -->
+    <style name="Widget.WM.TemplateChip">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">@dimen/touch_target</item>
+        <item name="android:background">@drawable/bg_chip_template_touch</item>
+        <item name="android:gravity">center</item>
+        <item name="android:minWidth">@dimen/touch_target</item>
+        <item name="android:paddingStart">@dimen/template_chip_pad_h</item>
+        <item name="android:paddingEnd">@dimen/template_chip_pad_h</item>
+        <item name="android:textAppearance">@style/TextAppearance.WM.Secondary.Medium</item>
+        <item name="android:textColor">@color/color_chip_text</item>
+        <item name="android:singleLine">true</item>
+    </style>
+
+    <!-- ===== 按钮 ===== -->
+    <style name="Widget.WM.Button.Primary" parent="Widget.Material3.Button">
+        <item name="android:layout_height">@dimen/intro_button_height</item>
+        <item name="android:minHeight">@dimen/intro_button_height</item>
+        <item name="android:textAppearance">@style/TextAppearance.WM.Body.Medium</item>
+        <item name="android:textColor">@color/on_primary</item>
+        <item name="backgroundTint">@color/primary</item>
+        <item name="cornerRadius">@dimen/radius_full</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <style name="Widget.WM.Button.Outlined" parent="Widget.Material3.Button.OutlinedButton">
+        <item name="android:layout_height">@dimen/intro_button_height</item>
+        <item name="android:minHeight">@dimen/intro_button_height</item>
+        <item name="android:textAppearance">@style/TextAppearance.WM.Body.Medium</item>
+        <item name="android:textColor">@color/primary_text</item>
+        <item name="strokeColor">@color/outline</item>
+        <item name="cornerRadius">@dimen/radius_full</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <style name="Widget.WM.Button.Text" parent="Widget.Material3.Button.TextButton">
+        <item name="android:layout_height">@dimen/touch_target</item>
+        <item name="android:minHeight">@dimen/touch_target</item>
+        <item name="android:textAppearance">@style/TextAppearance.WM.Body</item>
+        <item name="android:textColor">@color/primary_text</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <!-- ===== 容器与行 ===== -->
+    <style name="Widget.WM.Card">
+        <item name="android:background">@drawable/bg_card</item>
+        <item name="android:padding">@dimen/page_margin</item>
+    </style>
+
+    <style name="Widget.WM.Divider">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">@dimen/divider</item>
+        <item name="android:background">@color/outline</item>
+    </style>
+
+    <style name="Widget.WM.Sheet">
+        <item name="android:background">@drawable/bg_sheet</item>
+        <item name="android:paddingStart">@dimen/page_margin</item>
+        <item name="android:paddingEnd">@dimen/page_margin</item>
+    </style>
+
+    <style name="Widget.WM.TabLabel">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">@dimen/tab_height</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:background">?attr/selectableItemBackgroundBorderless</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textAppearance">@style/TextAppearance.WM.Secondary.Medium</item>
+        <item name="android:textColor">@color/on_surface_var</item>
+    </style>
+
+    <style name="Widget.WM.Banner">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_marginTop">8dp</item>
-        <item name="android:lineSpacingMultiplier">1.4</item>
-        <item name="android:textColor">@color/app_on_surface_secondary</item>
-        <item name="android:textSize">12sp</item>
+        <item name="android:minHeight">@dimen/touch_target</item>
+        <item name="android:background">@drawable/bg_banner</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:paddingStart">@dimen/page_margin</item>
+        <item name="android:paddingEnd">@dimen/space_2</item>
+        <item name="android:paddingTop">@dimen/space_2</item>
+        <item name="android:paddingBottom">@dimen/space_2</item>
+        <item name="android:orientation">horizontal</item>
     </style>
 
-    <style name="SettingsDivider">
+    <style name="Widget.WM.SettingsTitle">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:textAppearance">@style/TextAppearance.WM.Body</item>
+        <item name="android:textColor">@color/on_surface</item>
+    </style>
+
+    <style name="Widget.WM.SettingsHint">
         <item name="android:layout_width">match_parent</item>
-        <item name="android:layout_height">1dp</item>
-        <item name="android:layout_marginTop">24dp</item>
-        <item name="android:background">@color/app_divider</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">@dimen/space_1</item>
+        <item name="android:textAppearance">@style/TextAppearance.WM.Caption</item>
+        <item name="android:textColor">@color/on_surface_var</item>
+    </style>
+
+    <style name="Widget.WM.GroupTitle">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">@dimen/settings_group_gap</item>
+        <item name="android:layout_marginBottom">@dimen/space_1</item>
+        <item name="android:textAppearance">@style/TextAppearance.WM.Secondary.Medium</item>
+        <item name="android:textColor">@color/on_surface_var</item>
+    </style>
+
+    <style name="Widget.WM.PositionCell">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_margin">@dimen/space_1</item>
+        <item name="android:background">@drawable/bg_position_cell</item>
+    </style>
+
+    <style name="Widget.WM.FocusFrame">
+        <item name="android:background">@drawable/bg_focus_frame</item>
     </style>
 </resources>

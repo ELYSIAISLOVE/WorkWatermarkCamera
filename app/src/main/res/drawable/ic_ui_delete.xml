@@ -1,14 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 由 assets/design/ui_icons/delete.svg 生成（scripts/svg2vd.js），线宽 2dp、圆角端点；用 app:tint 着色 -->
+<!-- 统一线性图标：24dp 画布，2dp 线宽，圆角端点；颜色走语义令牌，实际着色由 tint 决定 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
     <path
-        android:pathData="M4 7h16M9 7V4h6v3M7 7l1 14h8l1-14M10 11v6M14 11v6"
+        android:pathData="M4.5 6.5h15"
         android:fillColor="@android:color/transparent"
-        android:strokeColor="#FF000000"
+        android:strokeColor="@color/on_surface"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M9.5 6.5V4h5v2.5"
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@color/on_surface"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M6.5 6.5 7.5 20h9l1-13.5"
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@color/on_surface"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M10 10.5v6M14 10.5v6"
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@color/on_surface"
         android:strokeWidth="2"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />

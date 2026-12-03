@@ -1,45 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 相册网格单元：缩略图 8dp 圆角，多选时 0.92 缩放 + 左上角对勾 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/photoItemRoot"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:layout_margin="2dp">
+    android:layout_height="match_parent">
 
-    <!-- Thumbnail Image：正方形，随列宽自适应 -->
     <ImageView
-        android:id="@+id/ivThumbnail"
+        android:id="@+id/ivPhoto"
         android:layout_width="match_parent"
-        android:layout_height="120dp"
-        android:scaleType="centerCrop"
-        android:background="@color/app_surface_alt"
-        android:contentDescription="照片缩略图" />
-
-    <!-- 选中态：主色描边 -->
-    <View
-        android:id="@+id/viewSelectionFrame"
-        android:layout_width="match_parent"
-        android:layout_height="120dp"
-        android:background="@drawable/bg_gallery_selected_frame"
-        android:visibility="gone" />
+        android:layout_height="match_parent"
+        android:background="@color/surface_variant"
+        android:contentDescription="@null"
+        android:scaleType="centerCrop" />
 
     <View
-        android:id="@+id/viewSelectionOverlay"
+        android:id="@+id/selectionScrim"
         android:layout_width="match_parent"
-        android:layout_height="120dp"
-        android:background="@color/camera_scrim_medium"
+        android:layout_height="match_parent"
+        android:background="@color/scrim"
         android:visibility="gone" />
 
-    <!-- 选中序号徽标 -->
-    <TextView
-        android:id="@+id/tvSelectionIndex"
-        android:layout_width="24dp"
-        android:layout_height="24dp"
-        android:layout_gravity="top|end"
-        android:layout_margin="4dp"
-        android:background="@drawable/bg_gallery_index_badge"
-        android:gravity="center"
-        android:textColor="@color/camera_on_surface"
-        android:textSize="12sp"
-        android:textStyle="bold"
+    <ImageView
+        android:id="@+id/ivCheck"
+        android:layout_width="@dimen/gallery_index_badge"
+        android:layout_height="@dimen/gallery_index_badge"
+        android:layout_gravity="top|start"
+        android:layout_margin="@dimen/space_1"
+        android:background="@drawable/bg_check_badge"
+        android:contentDescription="@null"
+        android:padding="@dimen/space_1"
+        android:src="@drawable/ic_ui_check"
+        app:tint="@color/overlay_on"
         android:visibility="gone" />
-
 </FrameLayout>

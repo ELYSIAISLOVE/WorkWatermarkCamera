@@ -1,244 +1,349 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- 相册（规范 §6）：日期分组、多选、删除撤销、搜索 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/galleryRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/app_background"
-    android:clipToPadding="false"
-    android:fitsSystemWindows="true"
-    android:orientation="vertical">
+    android:background="@null">
 
-    <!-- 顶栏：返回 / 标题 / 照片数 -->
     <LinearLayout
-        android:id="@+id/galleryTopBar"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:minHeight="48dp"
-        android:background="@color/app_surface"
-        android:fitsSystemWindows="true"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingHorizontal="8dp"
-        android:paddingBottom="4dp">
+        android:layout_height="match_parent"
+        android:orientation="vertical">
 
-    <ImageButton
-        android:id="@+id/btnBack"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:background="?attr/selectableItemBackgroundBorderless"
-        android:contentDescription="@string/gallery_back"
-        android:padding="12dp"
-        android:scaleType="centerInside"
-        android:src="@drawable/ic_ui_back"
-        app:tint="@color/app_on_surface" />
-
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:text="相册"
-            android:textColor="@color/app_on_surface"
-            android:textSize="16sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tvPhotoCount"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="8dp"
-            android:textColor="@color/app_on_surface_secondary"
-            android:textSize="12sp" />
-
-    <ImageButton
-        android:id="@+id/btnColumns"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:background="?attr/selectableItemBackgroundBorderless"
-        android:contentDescription="@string/gallery_columns"
-        android:padding="12dp"
-        android:scaleType="centerInside"
-        android:src="@drawable/ic_ui_grid"
-        app:tint="@color/app_on_surface" />
-    </LinearLayout>
-
-    <!-- 搜索行 -->
-    <EditText
-        android:id="@+id/etSearch"
-        android:layout_width="match_parent"
-        android:layout_height="48dp"
-        android:layout_marginHorizontal="12dp"
-        android:layout_marginBottom="6dp"
-        android:background="@drawable/bg_gallery_search"
-        android:gravity="center_vertical"
-        android:hint="搜索文件名或地点"
-        android:imeOptions="actionSearch"
-        android:inputType="text"
-        android:maxLines="1"
-        android:paddingHorizontal="12dp"
-        android:textColor="@color/app_on_surface"
-        android:textColorHint="@color/app_on_surface_secondary"
-        android:textSize="13sp" />
-
-    <!-- 多选操作条 -->
-    <LinearLayout
-        android:id="@+id/layoutSelectionActions"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@color/app_surface_alt"
-        android:gravity="center_vertical"
-        android:orientation="vertical"
-        android:paddingHorizontal="12dp"
-        android:paddingVertical="6dp"
-        android:visibility="gone">
-
-        <TextView
-            android:id="@+id/tvSelectedCount"
+        <FrameLayout
+            android:id="@+id/galleryTopBar"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="已选 0"
-            android:textColor="@color/app_on_surface"
-            android:textSize="13sp" />
+            android:layout_height="wrap_content">
+
+            <LinearLayout
+                android:id="@+id/galleryTitleBar"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/top_bar_height"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/space_1"
+                android:paddingEnd="@dimen/space_1">
+
+                <ImageButton
+                    android:id="@+id/btnGalleryBack"
+                    style="@style/Widget.WM.IconButton"
+                    android:contentDescription="@string/action_back"
+                    android:src="@drawable/ic_ui_back" />
+
+                <TextView
+                    android:id="@+id/tvGalleryTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_1"
+                    android:layout_weight="1"
+                    android:text="@string/gallery_title"
+                    android:textAppearance="@style/TextAppearance.WM.Title" />
+
+                <ImageButton
+                    android:id="@+id/btnGallerySearch"
+                    style="@style/Widget.WM.IconButton"
+                    android:contentDescription="@string/action_search"
+                    android:src="@drawable/ic_ui_search" />
+
+                <ImageButton
+                    android:id="@+id/btnGalleryMore"
+                    style="@style/Widget.WM.IconButton"
+                    android:contentDescription="@string/gallery_more_menu"
+                    android:src="@drawable/ic_ui_more_vert" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/searchBar"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/top_bar_height"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/space_1"
+                android:paddingEnd="@dimen/space_1"
+                android:visibility="gone">
+
+                <ImageButton
+                    android:id="@+id/btnSearchClose"
+                    style="@style/Widget.WM.IconButton"
+                    android:contentDescription="@string/action_close"
+                    android:src="@drawable/ic_ui_back" />
+
+                <EditText
+                    android:id="@+id/etSearch"
+                    android:importantForAutofill="no"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@null"
+                    android:hint="@string/gallery_search_hint"
+                    android:imeOptions="actionSearch"
+                    android:inputType="text"
+                    android:maxLines="1"
+                    android:textAppearance="@style/TextAppearance.WM.Body"
+                    android:textColorHint="@color/on_surface_var" />
+
+                <ImageButton
+                    android:id="@+id/btnSearchClear"
+                    style="@style/Widget.WM.IconButton"
+                    android:contentDescription="@string/picker_clear"
+                    android:src="@drawable/ic_ui_close" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/selectionTopBar"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/top_bar_height"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/space_1"
+                android:paddingEnd="@dimen/space_1"
+                android:visibility="gone">
+
+                <ImageButton
+                    android:id="@+id/btnSelectionClose"
+                    style="@style/Widget.WM.IconButton"
+                    android:contentDescription="@string/gallery_toolbar_close"
+                    android:src="@drawable/ic_ui_close" />
+
+                <TextView
+                    android:id="@+id/tvSelectedCount"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_1"
+                    android:layout_weight="1"
+                    android:textAppearance="@style/TextAppearance.WM.Title"
+                    tools:text="已选 3" />
+
+                <TextView
+                    android:id="@+id/btnSelectAll"
+                    android:layout_width="wrap_content"
+                    android:layout_height="@dimen/touch_target"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:gravity="center"
+                    android:minWidth="@dimen/touch_target"
+                    android:paddingStart="@dimen/space_2"
+                    android:paddingEnd="@dimen/space_2"
+                    android:text="@string/gallery_select_all"
+                    android:textAppearance="@style/TextAppearance.WM.Secondary.Medium"
+                    android:textColor="@color/primary_text" />
+
+                <ImageButton
+                    android:id="@+id/btnDeleteTop"
+                    style="@style/Widget.WM.IconButton"
+                    android:contentDescription="@string/action_delete"
+                    android:src="@drawable/ic_ui_delete"
+                    app:tint="@color/error" />
+            </LinearLayout>
+        </FrameLayout>
 
         <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:orientation="horizontal">
+            android:id="@+id/galleryPermissionBanner"
+            style="@style/Widget.WM.Banner"
+            android:visibility="gone"
+            tools:visibility="gone">
 
-            <Button
-                android:id="@+id/btnSelectAll"
-                style="?attr/materialButtonOutlinedStyle"
-                android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_marginEnd="6dp"
-                android:layout_weight="1"
-                android:text="全选"
-                android:textSize="12sp" />
+            <ImageView
+                android:layout_width="@dimen/icon_20"
+                android:layout_height="@dimen/icon_20"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_ui_warning"
+                app:tint="@color/on_surface_var" />
 
-            <Button
-                android:id="@+id/btnInvertSelection"
-                style="?attr/materialButtonOutlinedStyle"
+            <TextView
+                android:id="@+id/tvGalleryPermission"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_marginEnd="6dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/space_2"
                 android:layout_weight="1"
-                android:text="反选"
-                android:textSize="12sp" />
+                android:text="@string/permission_banner_gallery"
+                android:textAppearance="@style/TextAppearance.WM.Secondary" />
 
-            <Button
-                android:id="@+id/btnClearSelection"
-                style="?attr/materialButtonOutlinedStyle"
-                android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_marginEnd="6dp"
-                android:layout_weight="1"
-                android:text="清空"
-                android:textSize="12sp" />
-
-            <Button
-                android:id="@+id/btnDeleteSelected"
-                android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_marginEnd="6dp"
-                android:layout_weight="1"
-                android:enabled="false"
-                android:text="删除"
-                android:textSize="12sp" />
-
-            <Button
-                android:id="@+id/btnConfirmSelection"
-                android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_weight="1"
-                android:enabled="false"
-                android:text="拼图"
-                android:textSize="12sp" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnGalleryPermissionSettings"
+                style="@style/Widget.WM.Button.Text"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/touch_target"
+                android:text="@string/action_go_settings" />
         </LinearLayout>
-    </LinearLayout>
 
-    <FrameLayout
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1">
-
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/recyclerView"
+        <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:clipToPadding="false"
-            android:padding="2dp" />
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/recyclerView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:paddingStart="@dimen/space_1"
+                android:paddingEnd="@dimen/space_1"
+                android:paddingBottom="@dimen/space_4"
+                tools:listitem="@layout/item_photo_grid" />
+
+            <LinearLayout
+                android:id="@+id/layoutEmpty"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:padding="@dimen/page_margin"
+                android:visibility="gone"
+                tools:visibility="gone">
+
+                <ImageView
+                    android:layout_width="@dimen/gallery_empty_icon"
+                    android:layout_height="@dimen/gallery_empty_icon"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_ui_photo"
+                    app:tint="@color/on_surface_var" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_4"
+                    android:text="@string/gallery_empty_title"
+                    android:textAppearance="@style/TextAppearance.WM.Headline" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_2"
+                    android:gravity="center"
+                    android:text="@string/gallery_empty_desc"
+                    android:textAppearance="@style/TextAppearance.WM.Secondary" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnEmptyCapture"
+                    style="@style/Widget.WM.Button.Primary"
+                    android:layout_width="wrap_content"
+                    android:layout_marginTop="@dimen/space_6"
+                    android:paddingStart="@dimen/space_8"
+                    android:paddingEnd="@dimen/space_8"
+                    android:text="@string/gallery_empty_action" />
+            </LinearLayout>
+
+            <ProgressBar
+                android:id="@+id/galleryProgress"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:indeterminateTint="@color/primary"
+                android:visibility="gone" />
+
+            <FrameLayout
+                android:id="@+id/fastScrollTrack"
+                android:layout_width="@dimen/gallery_fastscroll_width"
+                android:layout_height="match_parent"
+                android:layout_gravity="end"
+                android:visibility="gone">
+
+                <View
+                    android:id="@+id/fastScrollThumb"
+                    android:layout_width="@dimen/space_1"
+                    android:layout_height="@dimen/touch_target"
+                    android:layout_gravity="end"
+                    android:layout_marginEnd="@dimen/space_1"
+                    android:background="@drawable/bg_fastscroll_thumb" />
+            </FrameLayout>
+
+            <TextView
+                android:id="@+id/tvFastScrollDate"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="end|center_vertical"
+                android:layout_marginEnd="@dimen/space_8"
+                android:background="@drawable/bg_overlay_capsule"
+                android:paddingStart="@dimen/space_3"
+                android:paddingEnd="@dimen/space_3"
+                android:paddingTop="@dimen/space_1"
+                android:paddingBottom="@dimen/space_1"
+                android:textAppearance="@style/TextAppearance.WM.Caption"
+                android:textColor="@color/overlay_on"
+                android:visibility="gone"
+                tools:text="2026年11月28日" />
+        </FrameLayout>
 
         <LinearLayout
-            android:id="@+id/layoutEmpty"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:gravity="center"
-            android:orientation="vertical"
+            android:id="@+id/selectionActions"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/gallery_multi_bar"
+            android:background="@color/surface"
+            android:baselineAligned="false"
+            android:orientation="horizontal"
             android:visibility="gone">
 
-    <ImageView
-        android:layout_width="80dp"
-        android:layout_height="80dp"
-        android:alpha="0.3"
-        android:contentDescription="@string/gallery_empty"
-        android:src="@drawable/ic_ui_gallery"
-        app:tint="@color/app_on_surface_secondary" />
+            <LinearLayout
+                android:id="@+id/btnCollageAction"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="?attr/selectableItemBackground"
+                android:gravity="center"
+                android:orientation="vertical">
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:text="还没有照片"
-                android:textColor="@color/app_on_surface_secondary"
-                android:textSize="16sp" />
+                <ImageView
+                    android:layout_width="@dimen/icon_24"
+                    android:layout_height="@dimen/icon_24"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_ui_collage"
+                    app:tint="@color/on_surface" />
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="拍下的照片会按日期分组显示在这里"
-                android:textColor="@color/app_on_surface_secondary"
-                android:textSize="12sp" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/gallery_collage"
+                    android:textAppearance="@style/TextAppearance.WM.Caption" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/btnShareAction"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="?attr/selectableItemBackground"
+                android:gravity="center"
+                android:orientation="vertical">
+
+                <ImageView
+                    android:layout_width="@dimen/icon_24"
+                    android:layout_height="@dimen/icon_24"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_ui_share"
+                    app:tint="@color/on_surface" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/gallery_share"
+                    android:textAppearance="@style/TextAppearance.WM.Caption" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/btnDeleteAction"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="?attr/selectableItemBackground"
+                android:gravity="center"
+                android:orientation="vertical">
+
+                <ImageView
+                    android:layout_width="@dimen/icon_24"
+                    android:layout_height="@dimen/icon_24"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_ui_delete"
+                    app:tint="@color/error" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/action_delete"
+                    android:textAppearance="@style/TextAppearance.WM.Caption" />
+            </LinearLayout>
         </LinearLayout>
-
-        <ProgressBar
-            android:id="@+id/progressBar"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:visibility="gone" />
-    </FrameLayout>
-
-    <!-- 底栏：刷新 / 多选 -->
-    <LinearLayout
-        android:id="@+id/galleryBottomBar"
-        android:layout_width="match_parent"
-        android:layout_height="64dp"
-        android:background="@drawable/bg_bottom_action_bar"
-        android:elevation="8dp"
-        android:gravity="center"
-        android:orientation="horizontal"
-        android:paddingHorizontal="10dp"
-        android:paddingVertical="8dp">
-
-        <Button
-            android:id="@+id/btnRefresh"
-            style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="0dp"
-            android:layout_height="48dp"
-            android:layout_marginEnd="6dp"
-            android:layout_weight="1"
-            android:text="刷新"
-            android:textSize="13sp" />
-
-        <Button
-            android:id="@+id/btnMultiSelect"
-            android:layout_width="0dp"
-            android:layout_height="48dp"
-            android:layout_weight="1"
-            android:text="多选"
-            android:textSize="13sp" />
     </LinearLayout>
-</LinearLayout>
+</FrameLayout>

@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 二级说明页：关于 / 隐私说明 / 开源许可共用 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@null">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <FrameLayout
+            android:id="@+id/infoTopBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/top_bar_height"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/space_1"
+                android:paddingEnd="@dimen/page_margin">
+
+                <ImageButton
+                    android:id="@+id/btnInfoBack"
+                    style="@style/Widget.WM.IconButton"
+                    android:contentDescription="@string/action_back"
+                    android:src="@drawable/ic_ui_back" />
+
+                <TextView
+                    android:id="@+id/tvInfoTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_1"
+                    android:layout_weight="1"
+                    android:textAppearance="@style/TextAppearance.WM.Title" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:fillViewport="true">
+
+            <TextView
+                android:id="@+id/tvInfoBody"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:padding="@dimen/page_margin"
+                android:textAppearance="@style/TextAppearance.WM.Body" />
+        </ScrollView>
+    </LinearLayout>
+</FrameLayout>

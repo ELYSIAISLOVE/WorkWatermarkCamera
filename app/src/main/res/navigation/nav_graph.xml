@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  导航图（规范 §3）：相机页是唯一主页，相册 / 详情 / 拼图 / 设置都是子页，
-  统一走 NavController 返回栈，支持系统返回手势与预测式返回。
+  导航图（规范 §2）：相机页是唯一主页；照片查看、相册、拼图、设置、二级页都是子页。
+  页面转场：进入子页从右侧平移并淡入 300ms，返回反向 250ms（规范 §12.4）。
 -->
 <navigation xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -12,42 +12,29 @@
     <fragment
         android:id="@+id/cameraFragment"
         android:name="com.watermark.camera.ui.camera.CameraFragment"
-        android:label="相机"
+        android:label="@string/camera_title"
         tools:layout="@layout/fragment_camera">
         <action
-            android:id="@+id/action_camera_to_gallery"
-            app:destination="@id/galleryFragment"
-            app:enterAnim="@android:anim/fade_in"
-            app:exitAnim="@android:anim/fade_out"
-            app:popEnterAnim="@android:anim/fade_in"
-            app:popExitAnim="@android:anim/fade_out" />
-        <action
-            android:id="@+id/action_camera_to_collage"
-            app:destination="@id/collageFragment" />
+            android:id="@+id/action_camera_to_viewer"
+            app:destination="@id/photoViewerFragment"
+            app:enterAnim="@anim/page_enter_right"
+            app:exitAnim="@anim/page_exit_left"
+            app:popEnterAnim="@anim/page_enter_left"
+            app:popExitAnim="@anim/page_exit_right" />
         <action
             android:id="@+id/action_camera_to_settings"
-            app:destination="@id/settingsFragment" />
+            app:destination="@id/settingsFragment"
+            app:enterAnim="@anim/page_enter_right"
+            app:exitAnim="@anim/page_exit_left"
+            app:popEnterAnim="@anim/page_enter_left"
+            app:popExitAnim="@anim/page_exit_right" />
     </fragment>
 
     <fragment
-        android:id="@+id/galleryFragment"
-        android:name="com.watermark.camera.ui.gallery.GalleryFragment"
-        android:label="相册"
-        tools:layout="@layout/fragment_gallery">
-        <action
-            android:id="@+id/action_gallery_to_detail"
-            app:destination="@id/photoDetailFragment" />
-        <action
-            android:id="@+id/action_gallery_to_collage"
-            app:destination="@id/collageFragment" />
-    </fragment>
-
-    <fragment
-        android:id="@+id/photoDetailFragment"
-        android:name="com.watermark.camera.ui.detail.PhotoDetailFragment"
-        android:label="照片详情"
-        tools:layout="@layout/fragment_photo_detail">
-        <!-- 详情页参数：当前照片 + 同批照片列表（用于左右滑动） -->
+        android:id="@+id/photoViewerFragment"
+        android:name="com.watermark.camera.ui.viewer.PhotoViewerFragment"
+        android:label="@string/viewer_title_format"
+        tools:layout="@layout/fragment_photo_viewer">
         <argument
             android:name="photo_uri"
             android:defaultValue=""
@@ -57,12 +44,44 @@
             android:defaultValue="@null"
             app:argType="string[]"
             app:nullable="true" />
+        <argument
+            android:name="from_camera"
+            android:defaultValue="false"
+            app:argType="boolean" />
+        <action
+            android:id="@+id/action_viewer_to_gallery"
+            app:destination="@id/galleryFragment"
+            app:enterAnim="@anim/page_enter_right"
+            app:exitAnim="@anim/page_exit_left"
+            app:popEnterAnim="@anim/page_enter_left"
+            app:popExitAnim="@anim/page_exit_right" />
+    </fragment>
+
+    <fragment
+        android:id="@+id/galleryFragment"
+        android:name="com.watermark.camera.ui.gallery.GalleryFragment"
+        android:label="@string/gallery_title"
+        tools:layout="@layout/fragment_gallery">
+        <action
+            android:id="@+id/action_gallery_to_viewer"
+            app:destination="@id/photoViewerFragment"
+            app:enterAnim="@anim/page_enter_right"
+            app:exitAnim="@anim/page_exit_left"
+            app:popEnterAnim="@anim/page_enter_left"
+            app:popExitAnim="@anim/page_exit_right" />
+        <action
+            android:id="@+id/action_gallery_to_collage"
+            app:destination="@id/collageFragment"
+            app:enterAnim="@anim/page_enter_right"
+            app:exitAnim="@anim/page_exit_left"
+            app:popEnterAnim="@anim/page_enter_left"
+            app:popExitAnim="@anim/page_exit_right" />
     </fragment>
 
     <fragment
         android:id="@+id/collageFragment"
         android:name="com.watermark.camera.ui.collage.CollageFragment"
-        android:label="拼图"
+        android:label="@string/collage_title"
         tools:layout="@layout/fragment_collage">
         <argument
             android:name="collage_uris"
@@ -74,6 +93,25 @@
     <fragment
         android:id="@+id/settingsFragment"
         android:name="com.watermark.camera.ui.settings.SettingsFragment"
-        android:label="设置"
-        tools:layout="@layout/fragment_settings" />
+        android:label="@string/settings_title"
+        tools:layout="@layout/fragment_settings">
+        <action
+            android:id="@+id/action_settings_to_info"
+            app:destination="@id/infoPageFragment"
+            app:enterAnim="@anim/page_enter_right"
+            app:exitAnim="@anim/page_exit_left"
+            app:popEnterAnim="@anim/page_enter_left"
+            app:popExitAnim="@anim/page_exit_right" />
+    </fragment>
+
+    <fragment
+        android:id="@+id/infoPageFragment"
+        android:name="com.watermark.camera.ui.settings.InfoPageFragment"
+        android:label="@string/info_about_title"
+        tools:layout="@layout/fragment_info_page">
+        <argument
+            android:name="info_page"
+            android:defaultValue="about"
+            app:argType="string" />
+    </fragment>
 </navigation>

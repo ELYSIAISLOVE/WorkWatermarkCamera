@@ -22,8 +22,18 @@ class WatermarkRenderer {
 
     companion object {
         private const val BASE_SHORT = 1080f
-        /** 卡片最大约占短边宽度比例 — 缩小体积 */
-        private const val MAX_CARD_W_RATIO = 0.92f
+        /** 卡片最大宽度 = 取景区宽度的 62%（规范 §4.5）。 */
+        private const val MAX_CARD_W_RATIO = 0.62f
+        /** 与取景区边缘的安全间距：约 12dp（按 360dp 基准短边计）。 */
+        private const val EDGE_RATIO = 0.0333f
+        /** 默认锚点距底 = 12dp + 变焦芯片行 40dp + 8dp ≈ 60dp（规范 §4.5）。 */
+        private const val BOTTOM_EDGE_RATIO = 0.1667f
+
+        /** 预览占位提示前缀：只在 previewMode 下生成，绝不进入成片。 */
+        const val PLACEHOLDER_PREFIX = "点击填写"
+
+        /** 占位提示颜色（仅预览绘制）。 */
+        val PLACEHOLDER_COLOR = 0xFF8A8F98.toInt()
     }
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -64,7 +74,8 @@ class WatermarkRenderer {
         deviceOrientation: OrientationHelper.DeviceOrientation =
             OrientationHelper.DeviceOrientation.PORTRAIT,
         timeMs: Long = System.currentTimeMillis(),
-        timeBadge: String = ""
+        timeBadge: String = "",
+        previewMode: Boolean = false
     ): CardMetrics? {
         // 参考「马克水印相机」：
         // 预览 + 陀螺仪开启 + 非竖持：旋转卡片，使文字相对重力正立，并贴重力朝下的边。
@@ -81,7 +92,7 @@ class WatermarkRenderer {
         if (degrees == 0f) {
             val effective = applyGravityEdge(config, orient)
             val m = measure(areaWidth, areaHeight, effective, locationText, timeMs, timeBadge)
-            if (m != null) drawCard(canvas, m, effective, locationText, timeMs, timeBadge)
+            if (m != null) drawCard(canvas, m, effective, locationText, timeMs, timeBadge, previewMode)
             return m
         }
 
@@ -110,7 +121,7 @@ class WatermarkRenderer {
         canvas.save()
         canvas.rotate(degrees, areaWidth / 2f, areaHeight / 2f)
         canvas.translate(tx, ty)
-        if (m != null) drawCard(canvas, m, placed, locationText, timeMs, timeBadge)
+        if (m != null) drawCard(canvas, m, placed, locationText, timeMs, timeBadge, previewMode)
         canvas.restore()
         return m
     }
@@ -131,6 +142,8 @@ class WatermarkRenderer {
         config: WatermarkConfig,
         orientation: OrientationHelper.DeviceOrientation
     ): WatermarkConfig {
+        // 手动拖动过的位置优先（P5 所见即所得 / §4.5 手动位置不受默认锚点影响）
+        if (config.customX != null && config.customY != null) return config
         if (!config.useGyroscope) return config
         // 开启陀螺仪：强制跟重力，清掉拖拽坐标，避免卡在旧位置
         val preferRight = config.position == WatermarkPosition.TOP_RIGHT ||
@@ -157,7 +170,8 @@ class WatermarkRenderer {
         config: WatermarkConfig,
         locationText: String,
         timeMs: Long = System.currentTimeMillis(),
-        timeBadge: String = ""
+        timeBadge: String = "",
+        previewMode: Boolean = false
     ): CardMetrics? {
         if (areaWidth <= 1f || areaHeight <= 1f) return null
         val short = minOf(areaWidth, areaHeight)
@@ -174,7 +188,7 @@ class WatermarkRenderer {
         // 圆角由皮肤参数决定，七模板视觉差异来自同一套参数（CardSkinCatalog）
         val radius = body * CardSkinCatalog.of(config.template).cornerFactor
 
-        val rows = buildRows(config, locationText, timeMs)
+        val rows = buildRows(config, locationText, timeMs, previewMode)
         textPaint.textSize = body
         // 卡片尽量宽以完整显示地址（上限 92% 画面）
         val maxCardW = areaWidth * MAX_CARD_W_RATIO
@@ -247,7 +261,8 @@ class WatermarkRenderer {
         config: WatermarkConfig,
         locationText: String,
         timeMs: Long,
-        timeBadge: String = ""
+        timeBadge: String = "",
+        previewMode: Boolean = false
     ) {
         val tmpl = config.template
         val spec = TemplateFormCatalog.specOf(tmpl)
@@ -386,7 +401,7 @@ class WatermarkRenderer {
         )
 
         // 正文：地点 + 字段（不再重复时间），字号加大、对齐
-        val rows = buildRows(config, locationText, timeMs).filter { !it.isTime }
+        val rows = buildRows(config, locationText, timeMs, previewMode).filter { !it.isTime }
         val labelSize = m.fontSize * 0.95f
         val valueSize = m.fontSize * 1.0f
         val rowH = m.fontSize * 1.48f
@@ -411,10 +426,16 @@ class WatermarkRenderer {
             textPaint.textAlign = Paint.Align.LEFT
             canvas.drawText(row.label, tx, y, textPaint)
             textPaint.textSize = valueSize
-            textPaint.color = valueColor
+            val placeholder = row.value.startsWith(PLACEHOLDER_PREFIX)
+            textPaint.color = if (placeholder) PLACEHOLDER_COLOR else valueColor
             val lines = wrapLines(row.value.ifBlank { "—" }, valueMaxW.coerceAtLeast(m.fontSize * 3f), valueSize)
             for ((idx, line) in lines.withIndex()) {
                 canvas.drawText(line, tx + labelCol, y + idx * rowH, textPaint)
+                if (placeholder) {
+                    // 虚线占位：只出现在预览，绝不渲染进成片（规范 §4.5）
+                    val underlineY = y + idx * rowH + valueSize * 0.22f
+                    drawDashedLine(canvas, tx + labelCol, underlineY, tx + labelCol + textPaint.measureText(line))
+                }
             }
             y += rowH * lines.size
         }
@@ -510,7 +531,12 @@ class WatermarkRenderer {
         }
     }
 
-    private fun buildRows(config: WatermarkConfig, locationText: String, timeMs: Long): List<Row> {
+    private fun buildRows(
+        config: WatermarkConfig,
+        locationText: String,
+        timeMs: Long,
+        previewMode: Boolean = false
+    ): List<Row> {
         val tmpl = config.template
         val rows = mutableListOf<Row>()
         // 日期行可关（编辑面板「显示日期」开关）
@@ -525,9 +551,27 @@ class WatermarkRenderer {
             // 用户隐藏的字段不画，但值仍保留在配置里
             if (config.isFieldHidden(f.key)) continue
             val v = TemplateFormCatalog.readField(config, tmpl, f.key)
-            rows.add(Row("${f.label}: ", v.ifBlank { "—" }))
+            val shown = when {
+                v.isNotBlank() -> v
+                previewMode -> PLACEHOLDER_PREFIX + f.label
+                else -> "—"
+            }
+            rows.add(Row("${f.label}: ", shown))
         }
         return rows
+    }
+
+    /** 预览用虚线占位下划线。 */
+    private fun drawDashedLine(canvas: Canvas, startX: Float, y: Float, endX: Float) {
+        val dash = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = PLACEHOLDER_COLOR
+            strokeWidth = maxOf(1f, textPaint.textSize * 0.06f)
+            style = Paint.Style.STROKE
+            pathEffect = android.graphics.DashPathEffect(
+                floatArrayOf(textPaint.textSize * 0.25f, textPaint.textSize * 0.2f), 0f
+            )
+        }
+        canvas.drawLine(startX, y, endX, y, dash)
     }
 
     /**
@@ -665,21 +709,26 @@ class WatermarkRenderer {
         cardWidth: Float,
         cardHeight: Float
     ): Pair<Float, Float> {
-        // 与边缘留一点间距，横竖屏都更贴「角」且不贴死边
-        val edge = minOf(areaWidth, areaHeight) * 0.02f
-        val maxL = (areaWidth - cardWidth - edge).coerceAtLeast(0f)
+        val short = minOf(areaWidth, areaHeight)
+        val edge = short * EDGE_RATIO
+        val bottomEdge = short * BOTTOM_EDGE_RATIO
+        val maxL = (areaWidth - cardWidth - edge * 2f).coerceAtLeast(0f)
         val maxT = (areaHeight - cardHeight - edge).coerceAtLeast(0f)
         val cx = config.customX
         val cy = config.customY
         if (cx != null && cy != null) {
-            return (edge + cx.coerceIn(0f, 1f) * maxL) to (edge + cy.coerceIn(0f, 1f) * maxT)
+            // 手动位置：四边 12dp 安全距，归一化坐标与预览完全一致
+            val dragMaxT = (areaHeight - cardHeight - edge * 2f).coerceAtLeast(0f)
+            return (edge + cx.coerceIn(0f, 1f) * maxL) to (edge + cy.coerceIn(0f, 1f) * dragMaxT)
         }
         return when (config.position) {
             WatermarkPosition.TOP_LEFT -> edge to edge
             WatermarkPosition.TOP_RIGHT -> (edge + maxL) to edge
             WatermarkPosition.BOTTOM_RIGHT -> (edge + maxL) to (edge + maxT)
             WatermarkPosition.CENTER -> (edge + maxL / 2f) to (edge + maxT / 2f)
-            else -> edge to (edge + maxT) // BOTTOM_LEFT
+            // 默认锚点：左下，距底 = 60dp（给变焦芯片让位）
+            else -> edge to (areaHeight - cardHeight - bottomEdge).coerceAtLeast(edge)
         }
     }
+
 }

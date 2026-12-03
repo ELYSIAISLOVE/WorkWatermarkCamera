@@ -1,28 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- 相册日期分组头（吸顶，40dp） -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/tvDateHeader"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:background="@color/app_background"
+    android:layout_height="@dimen/gallery_header_height"
+    android:background="@color/bg"
     android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:paddingStart="8dp"
-    android:paddingTop="12dp"
-    android:paddingEnd="8dp"
-    android:paddingBottom="6dp">
-
-    <TextView
-        android:id="@+id/tvHeaderLabel"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_weight="1"
-        android:textColor="@color/app_on_surface"
-        android:textSize="14sp"
-        android:textStyle="bold" />
-
-    <TextView
-        android:id="@+id/tvHeaderCount"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:textColor="@color/app_on_surface_secondary"
-        android:textSize="12sp" />
-</LinearLayout>
+    android:paddingStart="@dimen/space_1"
+    android:paddingEnd="@dimen/space_1"
+    android:textAppearance="@style/TextAppearance.WM.Secondary.Medium"
+    tools:text="2026年11月28日" />

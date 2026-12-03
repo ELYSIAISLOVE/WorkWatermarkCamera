@@ -13,7 +13,9 @@ object TemplateFormCatalog {
     data class EditableField(
         val key: String,
         val label: String,
-        val hint: String
+        val hint: String,
+        /** 必填项为空时，预览显示虚线占位、模板芯片出现提示点。 */
+        val required: Boolean = true
     )
 
     data class Spec(
@@ -63,7 +65,7 @@ object TemplateFormCatalog {
             listOf(
                 EditableField("wm_name", "水印名称", "请输入水印名称"),
                 EditableField("content", "内容", "请输入内容"),
-                EditableField("remark", "备注", "请输入备注（可选）")
+                EditableField("remark", "备注", "请输入备注（可选）", required = false)
             )
         )
     }
