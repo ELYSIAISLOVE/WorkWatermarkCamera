@@ -68,12 +68,30 @@ sealed class CollageTemplate(
     companion object {
         /**
          * All available templates for UI display.
+         *
+         * 注意：必须经 [TemplateRegistry] 间接取值，不能在本类 `<clinit>` 里直接
+         * `listOf(Grid2, Grid4, …)`。若运行时最先被触碰的是某个子类（拼图页默认模板即
+         * [Grid4]），该子类的初始化会先触发本类 `<clinit>`；此时同线程读取该子类
+         * `INSTANCE` 仍是 null，列表里就会混进 null，后续点击该模板即闪退。
          */
-        val ALL = listOf(Grid2, Grid4, Grid9, VerticalLong)
+        val ALL: List<CollageTemplate> get() = TemplateRegistry.ALL
 
         /**
          * Get template by ordinal index.
          */
         fun fromIndex(index: Int): CollageTemplate = ALL.getOrElse(index) { Grid2 }
     }
+}
+
+/**
+ * Holds the template list outside [CollageTemplate]'s own static initializer so that
+ * class-initialization order cannot corrupt it (see [CollageTemplate.ALL]).
+ */
+private object TemplateRegistry {
+    val ALL: List<CollageTemplate> = listOf(
+        CollageTemplate.Grid2,
+        CollageTemplate.Grid4,
+        CollageTemplate.Grid9,
+        CollageTemplate.VerticalLong
+    )
 }

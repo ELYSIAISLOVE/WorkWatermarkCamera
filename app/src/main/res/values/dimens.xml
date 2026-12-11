@@ -42,7 +42,7 @@
     <dimen name="template_strip_compact">48dp</dimen>
     <dimen name="template_chip_height">36dp</dimen>
     <dimen name="template_chip_pad_h">16dp</dimen>
-    <dimen name="template_edit_size">40dp</dimen>
+    <dimen name="template_edit_size">@dimen/touch_target</dimen>
     <dimen name="template_more_min_width">56dp</dimen>
     <dimen name="capture_row_height">96dp</dimen>
     <dimen name="capture_row_compact">88dp</dimen>
@@ -68,7 +68,6 @@
     <dimen name="exposure_slider_width">32dp</dimen>
     <dimen name="hint_bubble_max_width">240dp</dimen>
     <dimen name="camera_guide_icon">96dp</dimen>
-    <dimen name="template_land_strip_width">56dp</dimen>
     <dimen name="land_control_width">104dp</dimen>
     <dimen name="shutter_ring_stroke">4dp</dimen>
 
@@ -76,6 +75,8 @@
     <dimen name="sheet_handle_width">32dp</dimen>
     <dimen name="sheet_handle_height">4dp</dimen>
     <dimen name="sheet_preview_height">132dp</dimen>
+    <!-- 面板折叠态里 Tab 内容区的最小高度：横屏屏幕矮，必须保证输入控件可见 -->
+    <dimen name="sheet_collapsed_content_min">96dp</dimen>
     <dimen name="sheet_max_width">640dp</dimen>
     <dimen name="field_row_height">56dp</dimen>
     <dimen name="tab_height">48dp</dimen>

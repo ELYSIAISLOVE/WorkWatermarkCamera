@@ -315,19 +315,16 @@ class CameraFragment : BaseFragment<FragmentCameraBinding>() {
     // region 模板条
 
     private fun setupTemplateStrip() {
-        // 竖屏：底部横向模板条；横屏/平板：左侧竖向模板列（规范 §4.6）。
-        // LinearLayoutManager 默认是 VERTICAL，必须显式按方向构造，
-        // 否则竖屏下芯片会竖着堆叠、把 144px 高的条挤出可视区。
-        val isLandscape = resources.configuration.orientation ==
-            android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        // 竖屏在底部、横屏在取景区正下方，都是横向芯片条。
+        // LinearLayoutManager 默认是 VERTICAL，必须显式构造 HORIZONTAL，
+        // 否则芯片会竖着堆叠、把 144px 高的条挤出可视区。
         val manager = LinearLayoutManager(
             requireContext(),
-            if (isLandscape) LinearLayoutManager.VERTICAL else LinearLayoutManager.HORIZONTAL,
+            LinearLayoutManager.HORIZONTAL,
             false
         )
         binding.templateStrip.layoutManager = manager
         val adapter = CameraTemplateStripAdapter(
-            vertical = isLandscape,
             onEdit = { openWatermarkPanel(WatermarkPanelSheet.TAB_CONTENT) },
             onSelect = { template ->
                 if (template != viewModel.watermarkConfigDisplay.value.template) {
@@ -345,17 +342,17 @@ class CameraFragment : BaseFragment<FragmentCameraBinding>() {
         )
         stripAdapter = adapter
         binding.templateStrip.adapter = adapter
-        if (resources.configuration.orientation ==
-            android.content.res.Configuration.ORIENTATION_LANDSCAPE
-        ) {
-            binding.templateStrip.itemAnimator = null
-        }
         updateTemplateSelection(viewModel.watermarkConfigDisplay.value.template)
     }
 
     private fun updateTemplateSelection(template: WatermarkTemplate) {
+        updateTemplateSelection(template, reveal = false)
+    }
+
+    /** reveal=true 时才把芯片滚进可视区；启动/后台刷新保持滚动位置，避免最左侧芯片被裁成半截。 */
+    private fun updateTemplateSelection(template: WatermarkTemplate, reveal: Boolean) {
         stripAdapter?.setSelected(template)
-        centerTemplateChip(template)
+        if (reveal) centerTemplateChip(template)
     }
 
     private fun centerTemplateChip(template: WatermarkTemplate) {
@@ -364,13 +361,21 @@ class CameraFragment : BaseFragment<FragmentCameraBinding>() {
         if (position == androidx.recyclerview.widget.RecyclerView.NO_POSITION) return
         val manager = binding.templateStrip.layoutManager as? LinearLayoutManager ?: return
         binding.templateStrip.post {
+            val strip = binding.templateStrip
             val item = manager.findViewByPosition(position)
-            if (item != null) {
-                val target = item.left - (binding.templateStrip.width - item.width) / 2
-                binding.templateStrip.smoothScrollBy(target, 0)
-            } else {
-                manager.scrollToPositionWithOffset(position, binding.templateStrip.width / 2)
+            if (item == null) {
+                // 目标芯片还没布局（可能在可视区外很远）：先滚到它，再由下一次选中对齐。
+                manager.scrollToPositionWithOffset(position, strip.paddingStart)
+                return@post
             }
+            // 只在芯片被裁切时滚最小距离，不强行居中：否则启动时会把最左侧芯片切成半截。
+            // clipToPadding=false，所以内边距区域里的内容也是可见的，可视区按 0..width 算。
+            val target = when {
+                item.left < 0 -> item.left
+                item.right > strip.width -> item.right - strip.width
+                else -> 0
+            }
+            if (target != 0) strip.smoothScrollBy(target, 0)
         }
     }
 
@@ -406,7 +411,7 @@ class CameraFragment : BaseFragment<FragmentCameraBinding>() {
         sheet.onTemplateSelected = { template ->
             viewModel.applyTemplate(template)
             crossfadeWatermark()
-            updateTemplateSelection(template)
+            updateTemplateSelection(template, reveal = true)
         }
         sheet.show(parentFragmentManager, "AllTemplates")
     }

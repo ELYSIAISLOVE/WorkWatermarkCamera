@@ -197,7 +197,7 @@ class CameraScaffoldLayout @JvmOverloads constructor(
         viewfinderBounds.set(vfX, vfY, vfX + vfW.toInt(), vfY + vfH.toInt())
 
         layoutViewfinder(vfX, vfY, vfW.toInt(), vfH.toInt())
-        layoutStrip(left, stripY, cw, stripH, vertical = false)
+        layoutStrip(left, stripY, cw, stripH)
         layoutCaptureRow(left, captureY, cw, captureH, top)
         layoutTopRow(left, right, topRowY, topH)
     }
@@ -282,21 +282,24 @@ class CameraScaffoldLayout @JvmOverloads constructor(
         val cw = right - left
         val ch = bottom - top
         val controlW = context.dimenPx(R.dimen.land_control_width)
-        val stripW = context.dimenPx(R.dimen.template_land_strip_width)
-        val areaW = (cw - controlW - stripW).coerceAtLeast(1)
+        val stripH = context.dimenPx(R.dimen.template_strip_height)
+        val areaW = (cw - controlW).coerceAtLeast(1)
+        val areaH = (ch - stripH).coerceAtLeast(1)
 
+        // 取景区在「左侧模板条 + 右侧控制栏」之间的剩余空间内按 4:3 摆放；
+        // 模板条放在取景区正下方、与竖屏同一套横向芯片，避免竖向窄列把芯片压扁。
         var vfW = areaW.toFloat()
         var vfH = vfW * 3f / 4f
-        if (vfH > ch) {
-            vfH = ch.toFloat()
+        if (vfH > areaH) {
+            vfH = areaH.toFloat()
             vfW = vfH * 4f / 3f
         }
-        val vfX = left + stripW + ((areaW - vfW.toInt()) / 2)
-        val vfY = top + ((ch - vfH.toInt()) / 2)
+        val vfX = left + ((areaW - vfW.toInt()) / 2)
+        val vfY = top + ((areaH - vfH.toInt()) / 2)
         viewfinderBounds.set(vfX, vfY, vfX + vfW.toInt(), vfY + vfH.toInt())
 
         layoutViewfinder(vfX, vfY, vfW.toInt(), vfH.toInt())
-        layoutStrip(left, vfY, stripW, vfH.toInt(), vertical = true)
+        layoutStrip(left, top + areaH, areaW, stripH)
 
         // 右侧控制栏：设置 / 闪光 / 比例 / 拍照键 / 缩略图与前后置
         val touch = context.dimenPx(R.dimen.touch_target)
@@ -367,7 +370,7 @@ class CameraScaffoldLayout @JvmOverloads constructor(
         }
     }
 
-    private fun layoutStrip(x: Int, y: Int, w: Int, h: Int, vertical: Boolean) {
+    private fun layoutStrip(x: Int, y: Int, w: Int, h: Int) {
         templateStrip?.let {
             measureExact(it, w, h)
             it.layout(x, y, x + w, y + h)

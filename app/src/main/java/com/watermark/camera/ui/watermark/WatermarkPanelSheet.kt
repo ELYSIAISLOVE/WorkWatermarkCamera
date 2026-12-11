@@ -160,7 +160,17 @@ class WatermarkPanelSheet : BottomSheetDialogFragment() {
 
         val behavior = dialog.behavior
         val initialPercent = resources.getInteger(R.integer.sheet_initial_percent)
-        behavior.peekHeight = (screenH * initialPercent / 100f).toInt()
+        val percentPeek = (screenH * initialPercent / 100f).toInt()
+        // 折叠态必须给 Tab 内容留出最小高度：横屏时屏幕只有 1080px 高，
+        // 50% 折叠高度扣掉把手+预览卡+Tab 行后只剩几十像素，输入框被压成 0 高、
+        // 用户完全看不到内容 Tab 的表单（实测 2340x1080 下 tabContainer 高度为 0）。
+        // 注意：此处不能用 child.measuredHeight——onStart 时子视图尚未完成测量，全是 0。
+        // 固定区高度按 dimens 直接算：把手区 + 预览卡 + Tab 行 + 分割线。
+        val contentMin = dimen(R.dimen.sheet_collapsed_content_min)
+        val dividerH = (resources.displayMetrics.density + 0.5f).toInt()
+        val fixed = dimen(R.dimen.sheet_handle_height) + dimen(R.dimen.space_2) * 3 +
+            dimen(R.dimen.sheet_preview_height) + dimen(R.dimen.tab_height) + dividerH
+        behavior.peekHeight = minOf(height, maxOf(percentPeek, fixed + contentMin))
         behavior.state = BottomSheetBehavior.STATE_COLLAPSED
     }
 

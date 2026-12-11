@@ -145,9 +145,11 @@ class GalleryViewModel @Inject constructor(
         } else {
             databaseRepository.searchPhotos(q).first().take(PAGE_SIZE)
         }
+        android.util.Log.i("WMDBG", "loadFirstPage q='$q' size=${page.size}")
         _photos.value = page
         _hasMore.value = q.isBlank() && page.size == PAGE_SIZE
         rebuildItems()
+        android.util.Log.i("WMDBG", "rebuild items=${_items.value.size} photos=${_photos.value.size}")
     }
 
     /** 滚动到底部时继续加载下一页。 */

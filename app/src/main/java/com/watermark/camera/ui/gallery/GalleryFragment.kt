@@ -104,6 +104,13 @@ class GalleryFragment : BaseFragment<FragmentGalleryBinding>() {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
                     viewModel.items.collect { items ->
+                        android.util.Log.i(
+                            "WMDBG",
+                            "items=${items.size} loading=${viewModel.isLoading.value} " +
+                                "adapterCount=${if (this@GalleryFragment::adapter.isInitialized) adapter.itemCount else -1} " +
+                                "rvAdapter=${binding.recyclerView.adapter != null} " +
+                                "lm=${binding.recyclerView.layoutManager != null}"
+                        )
                         adapter.submitList(items)
                         val empty = items.isEmpty() && !viewModel.isLoading.value
                         binding.layoutEmpty.isVisible = empty

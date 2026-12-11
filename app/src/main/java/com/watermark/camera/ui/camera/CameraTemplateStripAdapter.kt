@@ -13,10 +13,10 @@ import com.watermark.camera.data.model.WatermarkTemplate
  * 模板条（规范 §4.10）：
  * 最左编辑图标 → 7 个模板芯片 → 最右「更多」。
  * 选中主色填充 + 白字；未选中次级表面 + 主文字；必填项为空时右上角红点。
- * 横屏时同一份数据切换为竖向芯片列。
+ * 横屏同样使用横向芯片条（摆在取景区正下方），不再切换为竖向窄列：
+ * 竖向列在 56dp 宽的栏里会把芯片文字压成 16dp 宽、并把其余芯片挤出可视区。
  */
 class CameraTemplateStripAdapter(
-    private val vertical: Boolean = false,
     private val onEdit: () -> Unit,
     private val onSelect: (WatermarkTemplate) -> Unit,
     private val onMore: () -> Unit
@@ -73,7 +73,6 @@ class CameraTemplateStripAdapter(
                     template = template,
                     isSelected = template == selected,
                     missing = requiredMissing.contains(template.name),
-                    vertical = vertical,
                     onSelect = onSelect
                 )
             }
@@ -104,21 +103,13 @@ class CameraTemplateStripAdapter(
             template: WatermarkTemplate,
             isSelected: Boolean,
             missing: Boolean,
-            vertical: Boolean,
             onSelect: (WatermarkTemplate) -> Unit
         ) {
             val ctx = itemView.context
-            chip.text = if (vertical) template.displayName.take(2) else template.displayName
+            chip.text = template.displayName
             chip.isSelected = isSelected
             chip.contentDescription = template.displayName +
                 if (missing) "，" + ctx.getString(R.string.template_required_dot) else ""
-            if (vertical) {
-                chip.setTextAppearance(R.style.TextAppearance_WM_Caption)
-                chip.setPadding(
-                    ctx.resources.getDimensionPixelSize(R.dimen.space_1), 0,
-                    ctx.resources.getDimensionPixelSize(R.dimen.space_1), 0
-                )
-            }
             dot.visibility = if (missing) View.VISIBLE else View.GONE
             chip.setOnClickListener { onSelect(template) }
         }
