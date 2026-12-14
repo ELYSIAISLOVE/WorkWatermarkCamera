@@ -122,12 +122,17 @@ class WatermarkOverlayView @JvmOverloads constructor(
 
         val orient = if (watermarkConfig.useGyroscope) deviceOrientation
         else OrientationHelper.DeviceOrientation.PORTRAIT
+        // Measure the same gravity-resolved configuration that Renderer.draw
+        // will use.  This keeps the hit rectangle and snap outline aligned
+        // when a persisted right/top anchor is remapped for the current
+        // orientation.
+        val effectiveConfig = renderer.applyGravityEdge(watermarkConfig, orient)
 
         // 先量出卡片位置，再围绕卡片中心做拖动放大，避免整块画面跳动
         val metrics = renderer.measure(
             areaWidth = width.toFloat(),
             areaHeight = height.toFloat(),
-            config = watermarkConfig,
+            config = effectiveConfig,
             locationText = locationText,
             timeMs = timeMs,
             timeBadge = timeBadge,

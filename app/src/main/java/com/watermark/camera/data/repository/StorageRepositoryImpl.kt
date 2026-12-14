@@ -3,6 +3,7 @@ package com.watermark.camera.data.repository
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -26,7 +27,8 @@ import javax.inject.Singleton
  */
 @Singleton
 class StorageRepositoryImpl @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val media: PhotoMedia,
 ) : StorageRepository {
 
     companion object {
@@ -62,9 +64,38 @@ class StorageRepositoryImpl @Inject constructor(
         quality: Int
     ): Result<Uri> = savePhoto(bitmap, fileName, quality) // Same logic
 
-    override suspend fun deletePhoto(uri: Uri): Result<Unit> = withContext(Dispatchers.IO) {
+    override suspend fun deletePhoto(uri: Uri, expectedName: String): Result<Unit> = withContext(Dispatchers.IO) {
         try {
-            context.contentResolver.delete(uri, null, null)
+            require(expectedName.startsWith(PHOTO_PREFIX) || expectedName.startsWith(COLLAGE_PREFIX))
+            if (uri.scheme == "file") {
+                val file = File(requireNotNull(uri.path)).canonicalFile
+                val directory = File(Environment.getExternalStorageDirectory(), RELATIVE_PATH).canonicalFile
+                require(file.parentFile == directory && file.name == expectedName && file.isFile)
+                val images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                val where = "${MediaStore.MediaColumns.DATA} = ?"
+                val args = arrayOf(file.path)
+                val resolver = context.contentResolver
+                val count = resolver.query(images, arrayOf(MediaStore.Images.Media._ID), where, args, null)
+                    ?.use { it.count } ?: error("媒体库暂时不可用")
+                if (count == 0) {
+                    check(file.delete())
+                    MediaScannerConnection.scanFile(context, arrayOf(file.path), null, null)
+                } else {
+                    check(count == 1 && resolver.delete(images, where, args) == 1 && !file.exists())
+                }
+            } else {
+                require(media.visible(listOf(uri.toString())).isNotEmpty())
+                val name = MediaStore.MediaColumns.DISPLAY_NAME
+                val actual = context.contentResolver.query(uri, arrayOf(name), null, null, null)?.use {
+                    check(it.moveToFirst())
+                    it.getString(0)
+                } ?: error("无法确认照片")
+                // MediaStore 会为同秒连拍追加“ (1)”等后缀，仍需核对目标，避免 URI 重用。
+                val stem = Regex.escape(expectedName.substringBeforeLast('.'))
+                require(actual == expectedName || Regex("$stem \\([0-9]+\\)\\.jpg").matches(actual))
+                val where = if (Build.VERSION.SDK_INT >= 30) "$name = ? AND ${MediaStore.MediaColumns.IS_TRASHED}=0" else "$name = ?"
+                check(context.contentResolver.delete(uri, where, arrayOf(actual)) == 1)
+            }
             Logger.i(TAG, "Photo deleted: $uri")
             Result.success(Unit)
         } catch (e: Exception) {

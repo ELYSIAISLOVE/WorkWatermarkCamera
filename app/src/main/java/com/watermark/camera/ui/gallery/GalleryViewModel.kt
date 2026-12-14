@@ -26,7 +26,7 @@ import kotlinx.coroutines.withContext
 /**
  * 相册页 ViewModel（docs/16 §4 P-04）。
  *
- * 分页策略与 v3 一致（每页 60），Room 仍是唯一事实来源（审计 C3）。
+ * Room 索引与系统可见 URI 取交集，每页解析 60 张。
  */
 @HiltViewModel
 class GalleryViewModel @Inject constructor(
@@ -63,45 +63,46 @@ class GalleryViewModel @Inject constructor(
     )
     val events: Flow<GalleryUiEvent> = _events.asSharedFlow()
 
-    private var loadedCount = 0
-
-    init {
-        refresh()
-    }
+    private var visibleUris = emptyList<String>()
+    private var generation = 0
+    private var deleting = false
 
     fun onViewerDeleted(uri: String) {
         if (_uiState.value.items.none { it.uri == uri }) return
-        loadedCount = (loadedCount - 1).coerceAtLeast(0)
+        visibleUris = visibleUris - uri
         _uiState.update { state ->
             state.copy(
                 items = state.items.filterNot { it.uri == uri },
                 totalCount = (state.totalCount - 1).coerceAtLeast(0),
             )
         }
-        if (_uiState.value.hasMore) loadMore()
     }
 
     fun refresh() {
+        if (deleting) return
+        val request = ++generation
+        val limit = maxOf(PAGE_SIZE, _uiState.value.items.size)
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true) }
+            _uiState.update { it.copy(isLoading = true, isLoadingMore = false) }
             runCatching {
-                val page = withContext(Dispatchers.IO) { databaseRepository.getPage(PAGE_SIZE, 0) }
-                val total = withContext(Dispatchers.IO) { databaseRepository.getPhotoCount() }
-                // uri -> 可解码文件路径的翻译要读 MediaStore，放到 IO 线程做
-                val items = withContext(Dispatchers.IO) { page.map { it.toItem() } }
-                loadedCount = page.size
+                val uris = databaseRepository.visibleUris()
+                val items = resolve(uris.take(limit))
+                if (request != generation) return@launch
+                visibleUris = uris
                 _uiState.update { state ->
+                    val selected = state.selectedUris.intersect(items.map { it.uri }.toSet())
                     state.copy(
                         items = items,
                         isLoading = false,
                         isLoadingMore = false,
-                        hasMore = page.size == PAGE_SIZE,
-                        totalCount = total,
-                        // 刷新后剔除已经不存在的选中项
-                        selectedUris = state.selectedUris.intersect(items.map { i -> i.uri }.toSet()),
+                        hasMore = uris.size > limit,
+                        totalCount = uris.size,
+                        selectedUris = selected,
+                        selectionMode = selected.isNotEmpty(),
                     )
                 }
             }.onFailure { error ->
+                if (request != generation) return@launch
                 Logger.e(TAG, "refresh failed", error)
                 _uiState.update { it.copy(isLoading = false) }
                 emit(GalleryUiEvent.Message("读取相册失败", isError = true))
@@ -109,24 +110,32 @@ class GalleryViewModel @Inject constructor(
         }
     }
 
+    private suspend fun resolve(uris: List<String>) = withContext(Dispatchers.IO) {
+        databaseRepository.photosFor(uris).map { it.toItem() }
+    }
+
     fun loadMore() {
         val state = _uiState.value
-        if (state.isLoading || state.isLoadingMore || !state.hasMore) return
+        if (deleting || state.isLoading || state.isLoadingMore || !state.hasMore) return
+        val request = generation
+        val next = visibleUris.asSequence().drop(state.items.size).take(PAGE_SIZE).toList()
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMore = true) }
-            runCatching {
-                val page = withContext(Dispatchers.IO) { databaseRepository.getPage(PAGE_SIZE, loadedCount) }
-                page to withContext(Dispatchers.IO) { page.map { entity -> entity.toItem() } }
-            }.onSuccess { (page, newItems) ->
-                loadedCount += page.size
+            runCatching { resolve(next) }.onSuccess { newItems ->
+                if (request != generation) return@launch
+                if (newItems.size != next.size) {
+                    refresh()
+                    return@launch
+                }
                 _uiState.update {
                     it.copy(
                         items = it.items + newItems,
                         isLoadingMore = false,
-                        hasMore = page.size == PAGE_SIZE,
+                        hasMore = it.items.size + newItems.size < visibleUris.size,
                     )
                 }
             }.onFailure { error ->
+                if (request != generation) return@launch
                 Logger.e(TAG, "loadMore failed", error)
                 _uiState.update { it.copy(isLoadingMore = false, hasMore = false) }
                 emit(GalleryUiEvent.Message("加载更多失败", isError = true))
@@ -172,23 +181,30 @@ class GalleryViewModel @Inject constructor(
     }
 
     /** 删除选中项：先删文件再删索引，失败逐条计数后统一汇报（B-13）。 */
-    fun deleteSelected() {
+    fun deleteSelected(confirmed: Set<String>) {
         val state = _uiState.value
-        val uris = state.selectedUris.toList()
-        if (uris.isEmpty()) return
+        if (deleting || confirmed.isEmpty() || confirmed != state.selectedUris) return
+        val targets = state.items.filter { it.uri in confirmed }
+        if (targets.size != confirmed.size) return
+        deleting = true
+        generation++
         viewModelScope.launch {
             val removed = mutableSetOf<String>()
             withContext(Dispatchers.IO) {
-                uris.forEach { uri ->
+                targets.forEach { target ->
+                    val uri = target.uri
                     val ok = runCatching {
-                        storageRepository.deletePhoto(android.net.Uri.parse(uri)).isSuccess &&
-                            databaseRepository.deletePhoto(uri).isSuccess
+                        if (target.filePath == null) return@runCatching false
+                        storageRepository.deletePhoto(android.net.Uri.parse(uri), target.fileName).getOrThrow()
+                        // 系统原件已删。即使索引写入失败，可见性过滤仍会隐藏它，不能提示用户重删。
+                        databaseRepository.deletePhoto(uri).onFailure { Logger.w(TAG, "索引清理失败") }
+                        true
                     }.getOrDefault(false)
                     if (ok) removed.add(uri)
                 }
             }
             val deleted = removed.size
-            val failed = uris.size - deleted
+            val failed = targets.size - deleted
             _uiState.update { current ->
                 current.copy(
                     items = current.items.filterNot { it.uri in removed },
@@ -197,14 +213,14 @@ class GalleryViewModel @Inject constructor(
                     totalCount = (current.totalCount - deleted).coerceAtLeast(0),
                 )
             }
-            loadedCount = (loadedCount - deleted).coerceAtLeast(0)
+            visibleUris = visibleUris.filterNot { it in removed }
+            deleting = false
             when {
                 failed == 0 -> emit(GalleryUiEvent.Message("已删除 $deleted 张"))
                 deleted == 0 -> emit(GalleryUiEvent.Message("删除失败（$failed 张），请检查相册权限", isError = true))
                 else -> emit(GalleryUiEvent.Message("已删除 $deleted 张，$failed 张失败", isError = true))
             }
-            // 删除后可能露出新的一页
-            if (_uiState.value.hasMore) loadMore()
+            refresh()
         }
     }
 

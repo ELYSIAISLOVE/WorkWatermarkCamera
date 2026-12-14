@@ -53,12 +53,23 @@ fun WatermarkPanel(
     onFontScale: (Float) -> Unit,
     onPosition: (WatermarkPosition) -> Unit,
     modifier: Modifier = Modifier,
+    /**
+     * True when the sheet was opened by tapping the watermark itself.  The
+     * camera page uses this to distinguish the content-edit entry point from
+     * the template/style entry point; keeping the distinction here also means
+     * both entry points share one sheet instance and one source of truth.
+     */
+    editContent: Boolean = false,
 ) {
     WmBottomSheet(
         onDismiss = onDismiss,
         modifier = modifier,
-        title = "水印",
-        subtitle = "改动即时生效，可在取景区直接拖动卡片",
+        title = if (editContent) "编辑内容" else "选择水印",
+        subtitle = if (editContent) {
+            "时间、地点和自定义文字改动即时生效"
+        } else {
+            "选择日常、现场或轻量样式，改动即时生效"
+        },
     ) {
         Column(
             modifier = Modifier

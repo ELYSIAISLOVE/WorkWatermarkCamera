@@ -1,49 +1,51 @@
 package com.watermark.camera.data.repository
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Geocoder
 import android.location.Location
-import android.location.GnssStatus
+import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Build
+import android.os.Looper
+import android.os.SystemClock
+import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
+import android.location.GnssStatus
 import android.os.Handler
 import java.util.concurrent.atomic.AtomicBoolean
-import android.os.Looper
-import androidx.core.content.ContextCompat
-import com.google.android.gms.location.*
+import kotlinx.coroutines.tasks.await
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationAvailability
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
 import com.watermark.camera.domain.repository.LocationData
 import com.watermark.camera.domain.repository.LocationRepository
 import com.watermark.camera.domain.repository.LocationState
 import com.watermark.camera.util.Logger
-import com.watermark.camera.data.location.AmapLocationHelper
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.tasks.await
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.coroutines.resume
 
-/**
- * Implementation of LocationRepository using FusedLocationProviderClient.
- *
- * Provides:
- * - GPS + Network + Passive fused location
- * - Automatic fallback chain: GPS -> Network -> Last Known -> None
- * - Address reverse geocoding for watermark display
- * - Location state management with Flow
- *
- * @param context Application context for system services.
- */
+/** 单次定位并行请求系统来源，有 Google 服务时同时尝试融合定位。 */
 @Singleton
 class LocationRepositoryImpl @Inject constructor(
     @ApplicationContext private val context: Context
 ) : LocationRepository {
-
+    private val fusedClient by lazy { LocationServices.getFusedLocationProviderClient(context) }
+    private val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+    private val _locationState = MutableStateFlow<LocationState>(LocationState.Idle)
+    override val locationState: StateFlow<LocationState> = _locationState.asStateFlow()
     companion object {
         private const val TAG = "LocationRepo"
         private const val FASTEST_UPDATE_INTERVAL_MS = 10000L
@@ -51,18 +53,6 @@ class LocationRepositoryImpl @Inject constructor(
         private const val DEFAULT_UPDATE_INTERVAL_MS = 20000L
         private const val SMALLEST_DISPLACEMENT_M = 5f
     }
-
-    /** 最近一次高德逆地理地址，优先用于水印文案以提高精度展示 */
-    @Volatile private var lastAmapAddress: String? = null
-
-    private val fusedClient: FusedLocationProviderClient =
-        LocationServices.getFusedLocationProviderClient(context)
-
-    private val locationManager: LocationManager =
-        context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-
-    private val _locationState = MutableStateFlow<LocationState>(LocationState.Idle)
-    override val locationState: StateFlow<LocationState> = _locationState.asStateFlow()
 
     private var locationCallback: LocationCallback? = null
     private var gnssCallback: GnssStatus.Callback? = null
@@ -80,13 +70,14 @@ class LocationRepositoryImpl @Inject constructor(
 
     @android.annotation.SuppressLint("MissingPermission")
     private fun startGnssMonitoring() {
-        if (!hasLocationPermission()) return
+        if (!hasFinePermission()) return
         if (gnssCallback != null) return
         val cb = object : GnssStatus.Callback() {
             override fun onSatelliteStatusChanged(status: GnssStatus) {
                 var bds = 0
                 var gps = 0
                 for (i in 0 until status.satelliteCount) {
+                    if (!status.usedInFix(i)) continue
                     when (status.getConstellationType(i)) {
                         GnssStatus.CONSTELLATION_BEIDOU -> bds++
                         GnssStatus.CONSTELLATION_GPS -> gps++
@@ -99,7 +90,7 @@ class LocationRepositoryImpl @Inject constructor(
         }
         gnssCallback = cb
         try {
-            locationManager.registerGnssStatusCallback(cb, Handler(android.os.Looper.getMainLooper()))
+            manager.registerGnssStatusCallback(cb, Handler(android.os.Looper.getMainLooper()))
         } catch (_: Exception) {
             gnssCallback = null
         }
@@ -117,7 +108,7 @@ class LocationRepositoryImpl @Inject constructor(
             return
         }
 
-        if (!isGpsEnabled() && !isNetworkEnabled()) {
+        if (!isLocationEnabled()) {
             _locationState.value = LocationState.Error("GPS和网络定位均已关闭")
             Logger.w(TAG, "GPS and network location disabled")
             return
@@ -171,6 +162,10 @@ class LocationRepositoryImpl @Inject constructor(
             Logger.i(TAG, "Location updates stopped")
         }
         locationCallback = null
+        gnssCallback?.let { runCatching { manager.unregisterGnssStatusCallback(it) } }
+        gnssCallback = null
+        gpsInView.set(false)
+        beidouInView.set(false)
         if (_locationState.value is LocationState.Available) {
             _locationState.value = LocationState.Idle
         }
@@ -178,241 +173,126 @@ class LocationRepositoryImpl @Inject constructor(
 
     // endregion
 
-    // region One-shot Location
+    private fun hasFinePermission() = ContextCompat.checkSelfPermission(
+        context, Manifest.permission.ACCESS_FINE_LOCATION
+    ) == PackageManager.PERMISSION_GRANTED
 
-    // 同上：入口已校验定位权限，拒绝时直接返回 null。
-    @android.annotation.SuppressLint("MissingPermission")
-    override suspend fun getLastKnownLocation(): LocationData? {
-        if (!hasLocationPermission()) return null
-        // 国内 ROM / 无 GMS 设备：直接走系统 LocationManager，不依赖 Google 服务（规范 §8）
-        if (!gmsAvailable()) return platformLastKnownLocation()
+    override fun hasLocationPermission() = hasFinePermission() || ContextCompat.checkSelfPermission(
+        context, Manifest.permission.ACCESS_COARSE_LOCATION
+    ) == PackageManager.PERMISSION_GRANTED
 
-        return try {
-            val location = fusedClient.lastLocation.await()
-            location?.toLocationData()?.also {
-                Logger.i(TAG, "Last known location: ${it.latitude}, ${it.longitude}")
-            }
-        } catch (e: Exception) {
-            Logger.w(TAG, "Failed to get last known location", e)
-            null
-        }
-    }
+    override fun isGpsEnabled(): Boolean = providerEnabled(LocationManager.GPS_PROVIDER)
 
-    // 同上：无权限时在下方返回 SecurityException 失败。
-    @android.annotation.SuppressLint("MissingPermission")
-    override suspend fun getCurrentLocation(timeoutMs: Long): Result<LocationData> {
-        tryAmapOnce()?.let { return Result.success(it) }
-        if (!hasLocationPermission()) {
-            return Result.failure(SecurityException("Location permission not granted"))
-        }
-        if (!gmsAvailable()) return platformCurrentLocation(timeoutMs)
-
-        return try {
-            _locationState.value = LocationState.Searching
-            startGnssMonitoring()
-
-            val location = withTimeout(timeoutMs) {
-                fusedClient.getCurrentLocation(
-                    Priority.PRIORITY_HIGH_ACCURACY,
-                    null
-                ).await()
-            }
-
-            if (location != null) {
-                val data = location.toLocationData()
-                _locationState.value = LocationState.Available(data)
-                Logger.i(TAG, "Current location obtained: ${data.latitude}, ${data.longitude}")
-                Result.success(data)
-            } else {
-                // Fallback to last known
-                val lastKnown = getLastKnownLocation()
-                if (lastKnown != null) {
-                    _locationState.value = LocationState.Available(lastKnown)
-                    Logger.i(TAG, "Using last known location as fallback")
-                    Result.success(lastKnown)
-                } else {
-                    _locationState.value = LocationState.Error("无法获取位置信息")
-                    Result.failure(IllegalStateException("Location unavailable"))
-                }
-            }
-        } catch (e: TimeoutCancellationException) {
-            _locationState.value = LocationState.Error("定位超时")
-            Logger.w(TAG, "Location request timed out")
-            Result.failure(e)
-        } catch (e: Exception) {
-            _locationState.value = LocationState.Error("定位失败: ${e.message}")
-            Logger.e(TAG, "Location request failed", e)
-            Result.failure(e)
-        }
-    }
-
-    // region 平台定位兜底（无 Google Play 服务时）
-
-    /** 是否可用 Google Play 服务；不可用时全部退回系统 LocationManager。 */
-    private fun gmsAvailable(): Boolean = runCatching {
-        com.google.android.gms.common.GoogleApiAvailability.getInstance()
-            .isGooglePlayServicesAvailable(context) ==
-            com.google.android.gms.common.ConnectionResult.SUCCESS
+    override fun isLocationEnabled(): Boolean = runCatching {
+        LocationManagerCompat.isLocationEnabled(manager)
     }.getOrDefault(false)
 
-    @android.annotation.SuppressLint("MissingPermission")
-    private fun platformLastKnownLocation(): LocationData? {
-        val lm = context.getSystemService(Context.LOCATION_SERVICE)
-            as? android.location.LocationManager ?: return null
-        val providers = listOf(
-            android.location.LocationManager.GPS_PROVIDER,
-            android.location.LocationManager.NETWORK_PROVIDER,
-            android.location.LocationManager.PASSIVE_PROVIDER
-        )
-        for (p in providers) {
-            val loc = runCatching { lm.getLastKnownLocation(p) }.getOrNull()
-            if (loc != null) {
-                Logger.i(TAG, "Platform last known from $p")
-                return loc.toLocationData()
-            }
-        }
-        return null
+    private fun providerEnabled(provider: String) = runCatching {
+        manager.isProviderEnabled(provider)
+    }.getOrDefault(false)
+
+    private fun providers() = buildList {
+        add(LocationManager.NETWORK_PROVIDER)
+        if (hasFinePermission()) add(LocationManager.GPS_PROVIDER)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(LocationManager.FUSED_PROVIDER)
+    }.filter(::providerEnabled)
+
+    private fun gmsAvailable(): Boolean = runCatching {
+        com.google.android.gms.common.GoogleApiAvailability.getInstance()
+            .isGooglePlayServicesAvailable(context) == com.google.android.gms.common.ConnectionResult.SUCCESS
+    }.getOrDefault(false)
+
+    // 单调时钟不受手动调整系统日期影响，杜绝旧坐标被无限期写入新照片。
+    private fun Location.isRecent() = elapsedRealtimeNanos > 0 &&
+        SystemClock.elapsedRealtimeNanos() - elapsedRealtimeNanos in 0L..30_000_000_000L
+
+    @SuppressLint("MissingPermission")
+    override suspend fun getLastKnownLocation(): LocationData? {
+        if (!hasLocationPermission() || !isLocationEnabled()) return null
+        return (providers() + LocationManager.PASSIVE_PROVIDER).mapNotNull { provider ->
+            runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
+        }.filter { it.isRecent() }.maxByOrNull { it.elapsedRealtimeNanos }?.toLocationData()
     }
 
-    @android.annotation.SuppressLint("MissingPermission")
-    private suspend fun platformCurrentLocation(timeoutMs: Long): Result<LocationData> {
-        val lm = context.getSystemService(Context.LOCATION_SERVICE)
-            as? android.location.LocationManager
-            ?: return Result.failure(IllegalStateException("无定位服务"))
-
-        val provider = when {
-            lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ->
-                android.location.LocationManager.GPS_PROVIDER
-            lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER) ->
-                android.location.LocationManager.NETWORK_PROVIDER
-            else -> return Result.failure(IllegalStateException("GPS 与网络定位均已关闭"))
+    @SuppressLint("MissingPermission")
+    override suspend fun getCurrentLocation(timeoutMs: Long): Result<LocationData> {
+        if (!hasLocationPermission()) {
+            _locationState.value = LocationState.PermissionDenied
+            return Result.failure(SecurityException("未授权定位"))
         }
-
+        if (!isLocationEnabled()) {
+            _locationState.value = LocationState.Error("系统定位已关闭")
+            return Result.failure(IllegalStateException("系统定位已关闭"))
+        }
         _locationState.value = LocationState.Searching
-        return try {
-            val data = withTimeout(timeoutMs) {
-                suspendCancellableCoroutine<LocationData?> { cont ->
-                    val listener = object : android.location.LocationListener {
-                        override fun onLocationChanged(location: android.location.Location) {
-                            runCatching { lm.removeUpdates(this) }
-                            if (cont.isActive) cont.resume(location.toLocationData())
-                        }
-
-                        override fun onProviderEnabled(provider: String) {}
-                        override fun onProviderDisabled(provider: String) {}
-
-                        @Deprecated("Deprecated in Java")
-                        override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
-                    }
-                    lm.requestLocationUpdates(provider, 0L, 0f, listener, android.os.Looper.getMainLooper())
-                    cont.invokeOnCancellation { runCatching { lm.removeUpdates(listener) } }
-                }
+        // 高德未配置密钥。单个 ROM 拒绝某来源时保留其余请求。
+        val first = CompletableDeferred<Location?>()
+        val listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) {
+                if (location.isRecent()) first.complete(location)
             }
-            if (data != null) {
-                _locationState.value = LocationState.Available(data)
-                Result.success(data)
-            } else {
-                platformLastKnownLocation()?.let {
-                    _locationState.value = LocationState.Available(it)
-                    Result.success(it)
-                } ?: run {
-                    _locationState.value = LocationState.Error("无法获取位置信息")
-                    Result.failure(IllegalStateException("Location unavailable"))
-                }
-            }
-        } catch (e: TimeoutCancellationException) {
-            _locationState.value = LocationState.Error("定位超时")
-            platformLastKnownLocation()?.let {
-                _locationState.value = LocationState.Available(it)
-                return Result.success(it)
-            }
-            Result.failure(e)
-        } catch (e: Exception) {
-            _locationState.value = LocationState.Error("定位失败: ${e.message}")
-            Result.failure(e)
+            override fun onProviderEnabled(provider: String) = Unit
+            override fun onProviderDisabled(provider: String) = Unit
+            @Deprecated("Deprecated in Java")
+            override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) = Unit
         }
+        val token = CancellationTokenSource()
+        val fix = try {
+            var registered = false
+            for (provider in providers()) {
+                runCatching {
+                    manager.requestLocationUpdates(provider, 0L, 0f, listener, Looper.getMainLooper())
+                }.onSuccess { registered = true }
+            }
+            if (gmsAvailable()) {
+                val priority = if (hasFinePermission()) Priority.PRIORITY_HIGH_ACCURACY
+                    else Priority.PRIORITY_BALANCED_POWER_ACCURACY
+                val hasPlatform = registered
+                runCatching {
+                    fusedClient.getCurrentLocation(priority, token.token).addOnCompleteListener { task ->
+                        val location = if (task.isSuccessful) task.result else null
+                        if (location != null && location.isRecent()) first.complete(location)
+                        else if (!hasPlatform) first.complete(null)
+                    }
+                }.onSuccess { registered = true }
+            }
+            if (registered) withTimeoutOrNull(timeoutMs) { first.await() } else null
+        } finally {
+            first.cancel()
+            token.cancel()
+            runCatching { manager.removeUpdates(listener) }
+        }
+        val data = fix?.toLocationData() ?: getLastKnownLocation()
+        if (data == null || !hasLocationPermission() || !isLocationEnabled()) {
+            _locationState.value = LocationState.Error("定位失败")
+            return Result.failure(IllegalStateException("定位失败"))
+        }
+        _locationState.value = LocationState.Available(data)
+        return Result.success(data)
     }
-
-    // endregion
-
-    // endregion
-
-    // region Permission & Status
-
-    override fun hasLocationPermission(): Boolean {
-        return ContextCompat.checkSelfPermission(
-            context, Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED ||
-            ContextCompat.checkSelfPermission(
-                context, Manifest.permission.ACCESS_COARSE_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED
-    }
-
-    override fun isGpsEnabled(): Boolean {
-        return locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)
-    }
-
-    private fun isNetworkEnabled(): Boolean {
-        return locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
-    }
-
-    // endregion
-
-    // region Formatting
 
     override fun formatForWatermark(location: LocationData?): String {
-        // Prefer precise Amap reverse-geocode address when available
-        lastAmapAddress?.takeIf { it.isNotBlank() }?.let { addr ->
-            return if (location?.beidouUsed == true) "[北斗] $addr" else addr
-        }
-
         if (location == null) return "未获取位置"
-
         return try {
-            val geocoder = Geocoder(context, Locale.getDefault())
-            val addresses = geocoder.getFromLocation(
-                location.latitude, location.longitude, 1
-            )
-
-            if (!addresses.isNullOrEmpty()) {
-                val address = addresses[0]
-                val sb = StringBuilder()
-                address.adminArea?.let { sb.append(it) }
-                address.locality?.let { sb.append(it) }
-                address.subLocality?.let { sb.append(it) }
-                address.thoroughfare?.let { sb.append(it) }
-
-                val addressStr = sb.toString()
-                if (addressStr.isNotBlank()) {
-                    return if (location.beidouUsed) "[北斗] $addressStr" else addressStr
-                }
+            if (!Geocoder.isPresent()) return location.coordinates()
+            @Suppress("DEPRECATION")
+            val address = Geocoder(context, Locale.getDefault())
+                .getFromLocation(location.latitude, location.longitude, 1)?.firstOrNull()
+            val text = address?.let {
+                listOfNotNull(it.adminArea, it.locality, it.subLocality, it.thoroughfare)
+                    .distinct().joinToString("").ifBlank { it.getAddressLine(0).orEmpty() }
             }
-
-            // Fallback to coordinates
-            formatCoordinates(location.latitude, location.longitude)
+            when {
+                text.isNullOrBlank() -> location.coordinates()
+                location.beidouUsed -> "[北斗] $text"
+                else -> text
+            }
         } catch (e: Exception) {
-            Logger.w(TAG, "Geocoding failed", e)
-            formatCoordinates(location.latitude, location.longitude)
+            Logger.w("LocationRepo", "Geocoding failed", e)
+            location.coordinates()
         }
     }
 
-    /**
-     * Format coordinates as human-readable string.
-     */
-    private fun formatCoordinates(lat: Double, lon: Double): String {
-        val latDir = if (lat >= 0) "N" else "S"
-        val lonDir = if (lon >= 0) "E" else "W"
-        return String.format(Locale.getDefault(), "%.4f°%s, %.4f°%s",
-            kotlin.math.abs(lat), latDir, kotlin.math.abs(lon), lonDir)
-    }
-
-    // endregion
-
-    // region Extensions
-
-    /**
-     * Convert Android Location to domain LocationData.
-     */
     private fun Location.toLocationData(): LocationData {
         val bds = beidouInView.get()
         return LocationData(
@@ -426,42 +306,5 @@ class LocationRepositoryImpl @Inject constructor(
             beidouUsed = bds
         )
     }
-
-    // endregion
-    private suspend fun tryAmapOnce(): LocationData? = suspendCancellableCoroutine { cont ->
-        var helper: AmapLocationHelper? = null
-        try {
-            helper = AmapLocationHelper(context)
-            helper!!.start { r ->
-                if (!cont.isActive) {
-                    helper?.stop()
-                    return@start
-                }
-                val data = r?.let {
-                    if (it.address.isNotBlank()) {
-                        lastAmapAddress = it.address
-                    }
-                    LocationData(
-                        latitude = it.latitude,
-                        longitude = it.longitude,
-                        accuracy = it.accuracy,
-                        altitude = null,
-                        provider = it.provider,
-                        timestamp = System.currentTimeMillis(),
-                        constellations = getConstellationLabel(),
-                        beidouUsed = isBeidouInUse()
-                    )
-                }
-                // resume with empty onCancellation to satisfy coroutines 1.7+ API
-                cont.resume(data) {}
-                helper?.stop()
-            }
-            cont.invokeOnCancellation { helper?.stop() }
-        } catch (e: Exception) {
-            Logger.w(TAG, "Amap not available: ${e.message}")
-            if (cont.isActive) cont.resume(null) {}
-        }
-    }
-
 
 }

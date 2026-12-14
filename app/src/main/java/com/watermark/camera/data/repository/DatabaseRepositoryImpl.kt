@@ -4,6 +4,8 @@ import com.watermark.camera.data.local.PhotoDao
 import com.watermark.camera.data.local.PhotoEntity
 import com.watermark.camera.domain.repository.DatabaseRepository
 import com.watermark.camera.util.Logger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -13,7 +15,8 @@ import javax.inject.Singleton
  */
 @Singleton
 class DatabaseRepositoryImpl @Inject constructor(
-    private val photoDao: PhotoDao
+    private val photoDao: PhotoDao,
+    private val media: PhotoMedia,
 ) : DatabaseRepository {
 
     companion object {
@@ -47,7 +50,17 @@ class DatabaseRepositoryImpl @Inject constructor(
     }
 
     override suspend fun getRecentPhotos(limit: Int): List<PhotoEntity> {
-        return photoDao.getRecentPhotos(limit)
+        return withContext(Dispatchers.IO) {
+            val recent = mutableListOf<String>()
+            var offset = 0
+            while (recent.size < limit) {
+                val page = photoDao.getPage(60, offset)
+                recent += media.visible(page.map { it.uri })
+                if (page.size < 60) break
+                offset += page.size
+            }
+            photosFor(recent.distinct().take(limit))
+        }
     }
 
     override suspend fun getPhotoByUri(uri: String): PhotoEntity? {
@@ -55,7 +68,7 @@ class DatabaseRepositoryImpl @Inject constructor(
     }
 
     override suspend fun getPhotoCount(): Int {
-        return photoDao.getPhotoCount()
+        return visibleUris().size
     }
 
     override suspend fun clearAll(): Result<Unit> {
@@ -74,6 +87,17 @@ class DatabaseRepositoryImpl @Inject constructor(
     }
 
     // ---- 相册分页 / 搜索 / 批量删除 ----
+
+    override suspend fun visibleUris(): List<String> = withContext(Dispatchers.IO) {
+        media.visible(photoDao.orderedUris().distinct())
+    }
+
+    override suspend fun photosFor(uris: List<String>): List<PhotoEntity> = withContext(Dispatchers.IO) {
+        uris.chunked(400).flatMap { chunk ->
+            val rows = photoDao.byUris(chunk).distinctBy { it.uri }.associateBy { it.uri }
+            chunk.mapNotNull { rows[it] }
+        }
+    }
 
     override suspend fun getPage(limit: Int, offset: Int): List<PhotoEntity> =
         photoDao.getPage(limit, offset)

@@ -18,20 +18,20 @@ enum class WatermarkTemplate(
     @ColorInt val headerColor: Int = 0
 ) {
     PROPERTY_INSPECTION(
-        "物业巡检", 0xFF2A6B4F.toInt(), 0xFFFFFFFF.toInt(),
-        "规范巡检 · 保障安全",
+        "日常", 0xFF2A6B4F.toInt(), 0xFFFFFFFF.toInt(),
+        "大时间 · 清晰记录",
         footerSlogan = "规范巡检 · 保障安全",
         headerColor = 0xFF2A6B4F.toInt()
     ),
     DUTY(
-        "执勤水印", 0xFF1B5EA8.toInt(), 0xFFFFFFFF.toInt(),
-        "忠于职守 · 保障安全",
+        "现场", 0xFF1B5EA8.toInt(), 0xFFFFFFFF.toInt(),
+        "深色卡片 · 现场记录",
         footerSlogan = "忠于职守 · 保障安全",
         headerColor = 0xFF1B5EA8.toInt()
     ),
     ENGINEERING(
-        "工程水印", 0xFFD97A2B.toInt(), 0xFFFFFFFF.toInt(),
-        "精益求精 · 匠心工程",
+        "轻量", 0xFFD97A2B.toInt(), 0xFFFFFFFF.toInt(),
+        "大日期 · 轻量留白",
         footerSlogan = "精益求精 · 匠心工程",
         headerColor = 0xFFD97A2B.toInt()
     ),
@@ -67,9 +67,9 @@ enum class WatermarkTemplate(
      */
     fun cardTitle(customTitle: String = ""): String = when (this) {
         GENERAL -> customTitle.trim().ifEmpty { "通用水印" }
-        PROPERTY_INSPECTION -> "物业巡检"
-        DUTY -> "执勤水印"
-        ENGINEERING -> "工程水印"
+        PROPERTY_INSPECTION -> "日常"
+        DUTY -> "现场"
+        ENGINEERING -> "轻量"
         ATTENDANCE -> "考勤水印"
         EVIDENCE -> "取证水印"
         WORK_REPORT -> "工作汇报"
@@ -84,7 +84,7 @@ enum class WatermarkTemplate(
         fun default(): WatermarkTemplate = PROPERTY_INSPECTION
 
         fun menuEntries(): List<WatermarkTemplate> = listOf(
-            PROPERTY_INSPECTION, DUTY, ENGINEERING, ATTENDANCE, EVIDENCE, GENERAL
+            PROPERTY_INSPECTION, DUTY, ENGINEERING
         )
     }
 }

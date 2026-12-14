@@ -15,8 +15,8 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 单列紧凑表单水印（预览 + 成片同一路径）。
- * 彩色表头(含 Logo) + 白底单列字段 + 彩色页脚。
+ * 提案三款图像优先水印（预览 + 成片同一路径）：日常、现场、轻量。
+ * 几何单位始终以短边 / 1080 归一化，避免取景器与成片出现比例漂移。
  */
 class WatermarkRenderer {
 
@@ -34,6 +34,9 @@ class WatermarkRenderer {
 
         /** 占位提示颜色（仅预览绘制）。 */
         val PLACEHOLDER_COLOR = 0xFF8A8F98.toInt()
+
+        private const val FIELD_TIME = "time"
+        private const val FIELD_LOCATION = "location"
     }
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -65,6 +68,97 @@ class WatermarkRenderer {
 
     private data class Row(val label: String, val value: String, val isTime: Boolean = false)
 
+    /** The three styles in docs/相机与水印提案.html. */
+    private enum class StampStyle {
+        DAILY,
+        FIELD_CARD,
+        LIGHT,
+    }
+
+    /**
+     * Text-only render model shared by [measure] and [drawCard].  Keeping the
+     * model independent from Canvas is what prevents preview/burn-in drift:
+     * both paths calculate the same line sequence and only differ in whether
+     * preview placeholders are allowed.
+     */
+    private data class StampContent(
+        val time: String,
+        val date: String?,
+        val weekday: String?,
+        val location: String?,
+        val note: String?,
+        val details: List<String>,
+        val badge: String?,
+    ) {
+        val hasDate: Boolean get() = date != null || weekday != null
+    }
+
+    private fun stampStyle(template: WatermarkTemplate): StampStyle = when (template) {
+        WatermarkTemplate.DUTY -> StampStyle.FIELD_CARD
+        WatermarkTemplate.ENGINEERING -> StampStyle.LIGHT
+        else -> StampStyle.DAILY
+    }
+
+    private fun stampContent(
+        config: WatermarkConfig,
+        locationText: String,
+        timeMs: Long,
+        timeBadge: String,
+        previewMode: Boolean,
+    ): StampContent {
+        val style = stampStyle(config.template)
+        val details = linkedSetOf<String>()
+
+        // Read template-scoped fields first so old persisted configurations
+        // continue to render after the three-style redesign.  The model's
+        // legacy name/project/remark fields remain the fallback source.
+        val fields = TemplateFormCatalog.specOf(config.template).editable
+            .filter { it.key != "wm_name" && !config.isFieldHidden(it.key) }
+            .mapNotNull { field ->
+                TemplateFormCatalog.readField(config, config.template, field.key)
+                    .trim()
+                    .takeIf { it.isNotEmpty() }
+        }
+        details.addAll(fields)
+        listOf(config.name, config.projectName, config.remark)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .forEach(details::add)
+
+        val note = if (style == StampStyle.FIELD_CARD) {
+            // 「现场」的第三行就是提案里的短备注； use the explicit remark
+            // first, then the template's first filled field for old configs.
+            listOf(
+                config.remark,
+                TemplateFormCatalog.readField(config, config.template, "content"),
+                TemplateFormCatalog.readField(config, config.template, "post"),
+                config.projectName,
+                config.name,
+            ).asSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
+        } else {
+            null
+        }
+        if (note != null) details.remove(note)
+
+        val badge = timeBadge.trim().takeIf { it.isNotEmpty() }?.let {
+            val badgeStyle = badgeStyleFor(it)
+            "${badgeStyle.glyph} $it"
+        }
+        val showDate = config.showDate && !config.isFieldHidden(FIELD_TIME)
+        val showLocation = config.showLocation && !config.isFieldHidden(FIELD_LOCATION)
+        return StampContent(
+            time = formatStampTime(config.timeStyle, timeMs),
+            date = if (showDate) formatStampDate(config.timeStyle, timeMs) else null,
+            weekday = if (showDate) formatWeekday(timeMs) else null,
+            location = if (showLocation) locationText.ifBlank { "定位中…" } else null,
+            note = note ?: if (style == StampStyle.FIELD_CARD && previewMode && details.isEmpty()) {
+                PLACEHOLDER_PREFIX + "备注"
+            } else null,
+            details = details.toList(),
+            badge = badge,
+        )
+    }
+
     fun draw(
         canvas: Canvas,
         areaWidth: Float,
@@ -91,7 +185,10 @@ class WatermarkRenderer {
 
         if (degrees == 0f) {
             val effective = applyGravityEdge(config, orient)
-            val m = measure(areaWidth, areaHeight, effective, locationText, timeMs, timeBadge)
+            val m = measure(
+                areaWidth, areaHeight, effective, locationText, timeMs, timeBadge,
+                previewMode = previewMode,
+            )
             if (m != null) drawCard(canvas, m, effective, locationText, timeMs, timeBadge, previewMode)
             return m
         }
@@ -117,7 +214,10 @@ class WatermarkRenderer {
             customX = null,
             customY = null
         )
-        val m = measure(drawW, drawH, placed, locationText, timeMs, timeBadge)
+        val m = measure(
+            drawW, drawH, placed, locationText, timeMs, timeBadge,
+            previewMode = previewMode,
+        )
         canvas.save()
         canvas.rotate(degrees, areaWidth / 2f, areaHeight / 2f)
         canvas.translate(tx, ty)
@@ -177,44 +277,98 @@ class WatermarkRenderer {
         val short = minOf(areaWidth, areaHeight)
         val scale = (short / BASE_SHORT).coerceIn(0.32f, 1.5f)
         val user = config.clampedFontScale().coerceIn(0.85f, 2.2f)
-        // 和谐比例：正文为基准，标题略大，行距宽松
-        val body = (16.5f * scale * user).coerceIn(13f, 40f)
-        val titleSize = body * 1.12f
-        val headerH = titleSize * 2.4f
-        val footerH = body * 1.15f
-        val rowH = body * 1.48f
-        val padH = body * 0.75f
-        val padV = body * 0.45f
-        // 圆角由皮肤参数决定，七模板视觉差异来自同一套参数（CardSkinCatalog）
-        val radius = body * CardSkinCatalog.of(config.template).cornerFactor
+        // The proposal uses one compact, image-first mark rather than a form
+        // card.  Keep all dimensions in short-edge units so the preview and
+        // burn-in paths remain geometrically isomorphic (M1 contract).
+        // 28–30px at the 1080px reference size keeps the proposal's body text
+        // legible while the 3.4em clock lands around 90px.
+        val body = (22f * scale * user).coerceIn(13f, 48f)
+        val content = stampContent(config, locationText, timeMs, timeBadge, previewMode)
+        val timeSize = body * 3.4f
+        val secondarySize = body * 0.92f
+        val locationSize = body
+        val noteSize = body * 0.94f
+        val detailSize = body * 0.9f
+        val badgeSize = body * 0.72f
+        val gap = body * 0.62f
+        val lineGap = body * 0.24f
+        val inset = body * 1.05f
+        val style = stampStyle(config.template)
 
-        val rows = buildRows(config, locationText, timeMs, previewMode)
-        textPaint.textSize = body
-        // 卡片尽量宽以完整显示地址（上限 92% 画面）
-        val maxCardW = areaWidth * MAX_CARD_W_RATIO
-        val minCardW = (body * 16f).coerceAtMost(maxCardW)
-        var contentW = body * 12f
-        for (r in rows) {
-            val w = textPaint.measureText(r.label + r.value)
-            if (w > contentW) contentW = w
+        textPaint.typeface = baseTypeface(config)
+        textPaint.textSize = timeSize
+        val timeW = textPaint.measureText(content.time)
+        textPaint.textSize = secondarySize
+        val secondaryW = maxOf(
+            textPaint.measureText(content.date ?: ""),
+            textPaint.measureText(content.weekday ?: ""),
+        ) + (if (content.hasDate) body * 0.84f else 0f)
+        textPaint.textSize = locationSize
+        val locationW = content.location?.let { textPaint.measureText(it) } ?: 0f
+        textPaint.textSize = noteSize
+        val noteW = content.note?.let { textPaint.measureText(it) } ?: 0f
+        textPaint.textSize = detailSize
+        val detailW = content.details.maxOfOrNull { textPaint.measureText(it) } ?: 0f
+        textPaint.textSize = badgeSize
+        val badgeW = content.badge?.let { textPaint.measureText(it) } ?: 0f
+
+        val maxW = areaWidth * MAX_CARD_W_RATIO
+        val headlineW = if (style == StampStyle.LIGHT) {
+            maxOf(timeW, secondaryW)
+        } else {
+            timeW + gap + secondaryW
         }
-        // 页脚也要放得下（slogan + 时间来源徽标）
-        if (timeBadge.isNotBlank()) {
-            textPaint.textSize = body * 0.72f
-            val footerW = textPaint.measureText("${TemplateFormCatalog.specOf(config.template).slogan} · $timeBadge")
-            if (footerW > contentW) contentW = footerW
+        val contentW = maxOf(headlineW, locationW, noteW, detailW, badgeW)
+        val width = if (style == StampStyle.FIELD_CARD) {
+            (contentW + inset * 2f).coerceIn(minOf(body * 14f, maxW), maxW)
+        } else {
+            contentW.coerceIn(minOf(body * 12f, maxW), maxW)
         }
-        val cardW = (padH * 2f + contentW + body * 0.8f).coerceIn(minCardW, maxCardW)
-        val labelCol = estimateLabelCol(rows, body)
-        val valueMaxW = (cardW - padH * 2f - labelCol).coerceAtLeast(body * 4f)
-        var linesCount = 0
-        for (r in rows) {
-            linesCount += wrapLines(r.value.ifBlank { "—" }, valueMaxW, body).size.coerceAtLeast(1)
+        val drawableW = (width - if (style == StampStyle.FIELD_CARD) inset * 2f else 0f)
+            .coerceAtLeast(body * 4f)
+        val maxLineW = drawableW
+        val locationLines = content.location?.let { wrapLines(it, maxLineW, locationSize) } ?: emptyList()
+        val noteLines = content.note?.let { wrapLines(it, maxLineW, noteSize) } ?: emptyList()
+        val detailLines = content.details.flatMap { wrapLines(it, maxLineW, detailSize) }
+        val secondaryH = if (content.hasDate) secondarySize * 2f + lineGap else 0f
+        val locationH = if (locationLines.isEmpty()) 0f else locationLines.size * (locationSize * 1.25f)
+        val noteH = if (noteLines.isEmpty()) 0f else noteLines.size * (noteSize * 1.25f)
+        val detailH = if (detailLines.isEmpty()) 0f else detailLines.size * (detailSize * 1.24f)
+        val badgeH = if (content.badge == null) 0f else badgeSize * 1.3f
+        val timeH = if (style == StampStyle.LIGHT) timeSize * 1.1f else maxOf(timeSize, secondaryH)
+        var height = timeH
+        if (content.location != null) height += body * 0.24f + locationH
+        if (content.note != null) height += body * 0.30f + noteH
+        if (detailH > 0f) height += body * 0.22f + detailH
+        if (badgeH > 0f) height += body * 0.18f + badgeH
+        if (style == StampStyle.FIELD_CARD) height += body * 1.45f
+        else height += body * 0.24f
+
+        val radius = if (style == StampStyle.FIELD_CARD) body * 0.48f else body * 0.18f
+        val paddingH = if (style == StampStyle.FIELD_CARD) inset else body * 0.05f
+        val paddingV = if (style == StampStyle.FIELD_CARD) body * 0.65f else body * 0.05f
+        val (left, top) = resolveOrigin(config, areaWidth, areaHeight, width, height)
+        val lines = buildList {
+            add(LineSpec(content.time, bold = true, scale = timeSize / body))
+            content.date?.let { add(LineSpec(it)) }
+            content.weekday?.let { add(LineSpec(it)) }
+            content.location?.let { add(LineSpec(it)) }
+            content.note?.let { add(LineSpec(it)) }
+            content.details.forEach { add(LineSpec(it)) }
+            content.badge?.let { add(LineSpec(it)) }
         }
-        val bodyH = padV + linesCount * rowH + padV
-        val cardH = headerH + bodyH + footerH
-        val (left, top) = resolveOrigin(config, areaWidth, areaHeight, cardW, cardH)
-        return CardMetrics(left, top, cardW, cardH, padH, padV, body, body * 0.18f, radius, emptyList())
+        return CardMetrics(
+            left = left,
+            top = top,
+            width = width,
+            height = height,
+            paddingH = paddingH,
+            paddingV = paddingV,
+            fontSize = body,
+            lineSpacing = lineGap,
+            radius = radius,
+            lines = lines,
+        )
     }
 
     private fun estimateLabelCol(rows: List<Row>, body: Float): Float {
@@ -264,207 +418,145 @@ class WatermarkRenderer {
         timeBadge: String = "",
         previewMode: Boolean = false
     ) {
-        val tmpl = config.template
-        val spec = TemplateFormCatalog.specOf(tmpl)
-        val skin = CardSkinCatalog.of(tmpl)
-        val headerColor = withAlpha(skin.accent, config.transparency)
-        val bodyColor = withAlpha(0xFFFFFFFF.toInt(), (config.transparency * 0.96f).coerceIn(0.55f, 1f))
-        val labelColor = skin.accent
-        val valueColor = 0xFF222222.toInt()
+        val content = stampContent(config, locationText, timeMs, timeBadge, previewMode)
+        val style = stampStyle(config.template)
+        val body = m.fontSize
+        val timeSize = body * if (style == StampStyle.LIGHT) 2.8f else 3.4f
+        val secondarySize = body * 0.92f
+        val locationSize = body
+        val noteSize = body * 0.94f
+        val detailSize = body * 0.9f
+        val badgeSize = body * 0.72f
+        val contentLeft = m.left + if (style == StampStyle.FIELD_CARD) m.paddingH else 0f
+        val contentRight = m.left + m.width - if (style == StampStyle.FIELD_CARD) m.paddingH else 0f
+        val maxTextW = (contentRight - contentLeft).coerceAtLeast(body * 4f)
+        var y = m.top + if (style == StampStyle.FIELD_CARD) m.paddingV else 0f
 
-        val rect = RectF(m.left, m.top, m.left + m.width, m.top + m.height)
-        val titleSize = m.fontSize * 1.2f
-        val headerH = titleSize * 2.55f
-        val footerH = m.fontSize * 1.3f
-        val bodyTop = m.top + headerH
-        val bodyBottom = m.top + m.height - footerH
-
-        fillPaint.style = Paint.Style.FILL
-        fillPaint.color = 0x33000000
-        canvas.drawRoundRect(
-            RectF(rect.left + 2f, rect.top + 3f, rect.right + 2f, rect.bottom + 4f),
-            m.radius, m.radius, fillPaint
-        )
-        canvas.save()
-        canvas.clipPath(Path().apply { addRoundRect(rect, m.radius, m.radius, Path.Direction.CW) })
-        fillPaint.color = bodyColor
-        canvas.drawRect(rect, fillPaint)
-
-        // 表头底色：三种皮肤风格（纯色 / 渐变 / 强调条），参数来自 CardSkinCatalog
-        when (skin.headerStyle) {
-            CardSkinCatalog.HeaderStyle.SOLID -> {
-                fillPaint.shader = null
-                fillPaint.color = headerColor
-                canvas.drawRect(m.left, m.top, m.left + m.width, bodyTop, fillPaint)
-            }
-            CardSkinCatalog.HeaderStyle.GRADIENT -> {
-                fillPaint.shader = android.graphics.LinearGradient(
-                    m.left, m.top, m.left + m.width, bodyTop,
-                    withAlpha(CardSkinCatalog.gradientStart(skin.accent), config.transparency),
-                    headerColor,
-                    android.graphics.Shader.TileMode.CLAMP
-                )
-                canvas.drawRect(m.left, m.top, m.left + m.width, bodyTop, fillPaint)
-                fillPaint.shader = null
-            }
-            CardSkinCatalog.HeaderStyle.ACCENT_BAR -> {
-                fillPaint.shader = null
-                fillPaint.color = headerColor
-                canvas.drawRect(m.left, m.top, m.left + m.width, bodyTop, fillPaint)
-                // 底部高亮细线，强调条目感
-                fillPaint.color = 0x88FFFFFF.toInt()
-                canvas.drawRect(
-                    m.left, bodyTop - m.fontSize * 0.12f,
-                    m.left + m.width, bodyTop, fillPaint
-                )
-            }
+        // 现场样式是提案中唯一的底板：深色、半透明、短圆角，并带一根
+        // 细而圆的黄色竖条。这里不借用旧 CardSkinCatalog，避免把旧卡片
+        // 的斜切表头带入新定案。
+        if (style == StampStyle.FIELD_CARD) {
+            val rect = RectF(m.left, m.top, m.left + m.width, m.top + m.height)
+            fillPaint.style = Paint.Style.FILL
+            fillPaint.shader = null
+            fillPaint.color = withAlpha(0xFF08141D.toInt(), config.transparency * 0.76f)
+            canvas.drawRoundRect(rect, m.radius, m.radius, fillPaint)
+            fillPaint.color = 0xFFFFDA79.toInt()
+            val barW = body * 0.13f
+            val barRect = RectF(
+                m.left,
+                m.top + body * 0.12f,
+                m.left + barW,
+                m.top + m.height - body * 0.12f,
+            )
+            canvas.drawRoundRect(barRect, barW, barW, fillPaint)
         }
 
-        // 斜切分界：标题区 | 时间区
-        val cutX = m.left + m.width * 0.52f
-        val diag = Path().apply {
-            moveTo(cutX - headerH * 0.25f, m.top)
-            lineTo(cutX + headerH * 0.15f, bodyTop)
-            lineTo(m.left + m.width, bodyTop)
-            lineTo(m.left + m.width, m.top)
-            close()
-        }
-        fillPaint.color = withAlpha(skin.accent, (config.transparency * 0.88f).coerceIn(0.4f, 1f))
-        // 右侧略深
-        fillPaint.color = withAlpha(
-            (skin.accent and 0x00FFFFFF) or 0x000000,
-            0.25f
-        )
-        // 用更深一点的叠色
-        fillPaint.color = 0x33000000
-        canvas.drawPath(diag, fillPaint)
-
-        fillPaint.color = headerColor
-        canvas.drawRect(m.left, bodyBottom, m.left + m.width, m.top + m.height, fillPaint)
-        canvas.restore()
-
-        fillPaint.style = Paint.Style.STROKE
-        fillPaint.strokeWidth = maxOf(1.2f, m.fontSize * 0.05f)
-        fillPaint.color = withAlpha(skin.accent, 0.9f)
-        canvas.drawRoundRect(rect, m.radius, m.radius, fillPaint)
-        fillPaint.style = Paint.Style.FILL
-
-        // 斜切亮线
-        accentPaint.color = 0x66FFFFFF
-        accentPaint.strokeWidth = maxOf(2f, m.fontSize * 0.06f)
-        canvas.drawLine(
-            cutX - headerH * 0.25f, m.top,
-            cutX + headerH * 0.15f, bodyTop,
-            accentPaint
-        )
-
-        // 表头分左右两栏：左标题、右时间，互不重叠
-        // Logo 放大：半径约 0.78 * 正文字号（原 0.50）
-        val iconR = m.fontSize * 0.78f
-        val iconCx = m.left + m.paddingH + iconR
-        val iconCy = m.top + headerH * 0.5f
-        drawLogo(canvas, tmpl, iconCx, iconCy, iconR)
-        val title = if ((tmpl == WatermarkTemplate.GENERAL || tmpl == WatermarkTemplate.WORK_REPORT)
-            && config.customTitle.isNotBlank()
-        ) config.customTitle.trim() else spec.title
-
-        // 右栏预留时间宽度（约 5.5 个数字宽）
-        val timeReserve = m.fontSize * 6.2f
-        val titleMaxRight = m.left + m.width - m.paddingH - timeReserve - m.fontSize * 0.3f
-        val titleStart = iconCx + iconR + m.fontSize * 0.3f
         textPaint.typeface = Typeface.create(baseTypeface(config), Typeface.BOLD)
-        textPaint.textSize = titleSize
+        textPaint.textSize = timeSize
         textPaint.color = 0xFFFFFFFF.toInt()
         textPaint.textAlign = Paint.Align.LEFT
-        var drawnTitle = title
-        while (drawnTitle.isNotEmpty() && textPaint.measureText(drawnTitle) > (titleMaxRight - titleStart).coerceAtLeast(m.fontSize * 2f)) {
-            drawnTitle = if (drawnTitle.length <= 1) "" else drawnTitle.dropLast(1)
-        }
-        if (drawnTitle != title && drawnTitle.isNotEmpty()) {
-            drawnTitle = drawnTitle.dropLast(1).trimEnd() + "…"
-        }
-        canvas.drawText(
-            drawnTitle,
-            titleStart,
-            m.top + headerH * 0.58f + titleSize * 0.08f,
-            textPaint
-        )
+        textPaint.setShadowLayer(body * 0.16f, 0f, body * 0.05f, 0xA614252C.toInt())
 
-        // 右栏时间（只占右半，不压标题）
-        drawHeaderTime(
-            canvas,
-            config.timeStyle,
-            timeMs,
-            m.left + m.width - m.paddingH,
-            m.top + headerH * 0.48f,
-            m.fontSize * 1.0f
-        )
-
-        // 正文：地点 + 字段（不再重复时间），字号加大、对齐
-        val rows = buildRows(config, locationText, timeMs, previewMode).filter { !it.isTime }
-        val labelSize = m.fontSize * 0.95f
-        val valueSize = m.fontSize * 1.0f
-        val rowH = m.fontSize * 1.48f
-        var y = bodyTop + m.paddingV + labelSize
-        val tx = m.left + m.paddingH
-        val labelCol = estimateLabelCol(rows, m.fontSize)
-        val valueMaxW = (m.left + m.width - m.paddingH) - (tx + labelCol)
-        for (row in rows) {
-            accentPaint.color = labelColor
-            canvas.drawRoundRect(
-                RectF(
-                    m.left + m.paddingH * 0.4f,
-                    y - labelSize * 0.72f,
-                    m.left + m.paddingH * 0.4f + labelSize * 0.14f,
-                    y + labelSize * 0.08f
-                ),
-                2f, 2f, accentPaint
-            )
+        if (style == StampStyle.LIGHT) {
+            canvas.drawText(content.time, contentLeft, y + timeSize, textPaint)
+            y += timeSize * 1.08f
+            content.date?.let {
+                textPaint.typeface = baseTypeface(config)
+                textPaint.textSize = secondarySize
+                canvas.drawText(it, contentLeft, y + secondarySize, textPaint)
+                y += secondarySize + m.lineSpacing
+            }
+            content.weekday?.let {
+                textPaint.textSize = secondarySize
+                canvas.drawText(it, contentLeft + body, y + secondarySize, textPaint)
+                y += secondarySize * 1.15f
+            }
+        } else {
+            val timeBaseline = y + timeSize
+            canvas.drawText(content.time, contentLeft, timeBaseline, textPaint)
+            val secondaryX = contentLeft + textPaint.measureText(content.time) + body * 0.62f
+            val barX = secondaryX - body * 0.68f
+            if (content.hasDate) {
+                fillPaint.color = 0xFFFFDA79.toInt()
+                fillPaint.style = Paint.Style.FILL
+                canvas.drawRoundRect(
+                    RectF(barX, y + body * 0.22f, barX + body * 0.16f, y + secondarySize * 1.78f),
+                    body * 0.08f,
+                    body * 0.08f,
+                    fillPaint,
+                )
+            }
             textPaint.typeface = baseTypeface(config)
-            textPaint.textSize = labelSize
-            textPaint.color = labelColor
-            textPaint.textAlign = Paint.Align.LEFT
-            canvas.drawText(row.label, tx, y, textPaint)
-            textPaint.textSize = valueSize
-            val placeholder = row.value.startsWith(PLACEHOLDER_PREFIX)
-            textPaint.color = if (placeholder) PLACEHOLDER_COLOR else valueColor
-            val lines = wrapLines(row.value.ifBlank { "—" }, valueMaxW.coerceAtLeast(m.fontSize * 3f), valueSize)
-            for ((idx, line) in lines.withIndex()) {
-                canvas.drawText(line, tx + labelCol, y + idx * rowH, textPaint)
-                if (placeholder) {
-                    // 虚线占位：只出现在预览，绝不渲染进成片（规范 §4.5）
-                    val underlineY = y + idx * rowH + valueSize * 0.22f
-                    drawDashedLine(canvas, tx + labelCol, underlineY, tx + labelCol + textPaint.measureText(line))
+            textPaint.textSize = secondarySize
+            content.date?.let {
+                canvas.drawText(it, secondaryX, y + secondarySize, textPaint)
+                content.weekday?.let { weekday ->
+                    canvas.drawText(weekday, secondaryX, y + secondarySize * 2.05f, textPaint)
                 }
             }
-            y += rowH * lines.size
+            y += maxOf(timeSize, if (content.hasDate) secondarySize * 2.05f else secondarySize) + body * 0.18f
         }
 
-        // Footer: slogan + time-source badge（R2：时间必须带来源）
         textPaint.typeface = baseTypeface(config)
-        textPaint.textSize = m.fontSize * 0.72f
-        val footerY = bodyBottom + footerH * 0.62f
-        if (timeBadge.isBlank()) {
-            textPaint.color = 0xCCFFFFFF.toInt()
-            val leftAligned = skin.footerAlign == CardSkinCatalog.FooterAlign.LEFT
-            textPaint.textAlign = if (leftAligned) Paint.Align.LEFT else Paint.Align.CENTER
-            val footerX = if (leftAligned) m.left + m.paddingH else m.left + m.width / 2f
-            canvas.drawText(spec.slogan, footerX, footerY, textPaint)
-        } else {
-            // 时间来源徽标：图标 + 文字 + 颜色三态，不只靠颜色（规范 §4）
-            val style = badgeStyleFor(timeBadge)
-            textPaint.textAlign = Paint.Align.LEFT
-            textPaint.color = 0xCCFFFFFF.toInt()
-            canvas.drawText(spec.slogan, m.left + m.paddingH, footerY, textPaint)
-            textPaint.color = style.color
-            textPaint.textAlign = Paint.Align.RIGHT
-            canvas.drawText(
-                "${style.glyph} $timeBadge",
-                m.left + m.width - m.paddingH,
-                footerY,
-                textPaint
-            )
+        textPaint.textSize = locationSize
+        content.location?.let { location ->
+            y += body * 0.24f
+            val lines = wrapLines(location, maxTextW, locationSize)
+            lines.forEach { line ->
+                canvas.drawText(line, contentLeft, y + locationSize, textPaint)
+                y += locationSize * 1.25f
+            }
         }
+
+        content.note?.let { note ->
+            y += body * 0.30f
+            if (style == StampStyle.FIELD_CARD) {
+                fillPaint.style = Paint.Style.STROKE
+                fillPaint.strokeWidth = maxOf(1f, body * 0.045f)
+                fillPaint.color = 0x99FFFFFF.toInt()
+                canvas.drawLine(contentLeft, y, contentRight, y, fillPaint)
+                fillPaint.style = Paint.Style.FILL
+                y += body * 0.35f
+            }
+            textPaint.textSize = noteSize
+            val placeholder = note.startsWith(PLACEHOLDER_PREFIX)
+            textPaint.color = if (placeholder) PLACEHOLDER_COLOR else 0xFFFFFFFF.toInt()
+            wrapLines(note, maxTextW, noteSize).forEach { line ->
+                canvas.drawText(line, contentLeft, y + noteSize, textPaint)
+                if (placeholder && previewMode) {
+                    drawDashedLine(
+                        canvas,
+                        contentLeft,
+                        y + noteSize + noteSize * 0.22f,
+                        contentLeft + textPaint.measureText(line),
+                    )
+                }
+                y += noteSize * 1.25f
+            }
+        }
+
+        if (content.details.isNotEmpty()) {
+            y += body * 0.22f
+            textPaint.textSize = detailSize
+            textPaint.color = 0xE6FFFFFF.toInt()
+            content.details.flatMap { wrapLines(it, maxTextW, detailSize) }.forEach { line ->
+                canvas.drawText(line, contentLeft, y + detailSize, textPaint)
+                y += detailSize * 1.24f
+            }
+        }
+
+        content.badge?.let { badge ->
+            y += body * 0.18f
+            val badgeStyle = badgeStyleFor(timeBadge)
+            textPaint.textSize = badgeSize
+            textPaint.color = badgeStyle.color
+            textPaint.typeface = baseTypeface(config)
+            canvas.drawText(badge, contentLeft, y + badgeSize, textPaint)
+            y += badgeSize * 1.3f
+        }
+        textPaint.clearShadowLayer()
+        textPaint.textAlign = Paint.Align.LEFT
     }
 
     /** 时间来源徽标的三态样式：可信时间=绿勾、离线推算=琥珀时钟、设备时间=红色警示。 */
@@ -603,6 +695,21 @@ class WatermarkRenderer {
             else -> SimpleDateFormat("HH:mm:ss", Locale.CHINA).format(Date(timeMs))
         }
     }
+
+    /** Proposal clock: hour and minute only; the source badge carries trust state. */
+    private fun formatStampTime(style: TimeStyle, timeMs: Long): String {
+        val value = SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(timeMs))
+        return if (style == TimeStyle.RETRO_SLASH) toHanDigits(value) else value
+    }
+
+    /** Proposal date uses dots (2026.12.14), unlike the legacy row formatter. */
+    private fun formatStampDate(style: TimeStyle, timeMs: Long): String {
+        val value = SimpleDateFormat("yyyy.MM.dd", Locale.CHINA).format(Date(timeMs))
+        return if (style == TimeStyle.RETRO_SLASH) toHanDigits(value) else value
+    }
+
+    private fun formatWeekday(timeMs: Long): String =
+        SimpleDateFormat("EEEE", Locale.CHINA).format(Date(timeMs))
 
     private fun formatDateOnly(style: TimeStyle, timeMs: Long): String {
         val d = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date(timeMs))

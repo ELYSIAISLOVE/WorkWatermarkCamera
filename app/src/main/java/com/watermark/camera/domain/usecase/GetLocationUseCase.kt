@@ -4,6 +4,11 @@ import com.watermark.camera.domain.repository.LocationData
 import com.watermark.camera.domain.repository.LocationRepository
 import com.watermark.camera.util.Logger
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import kotlinx.coroutines.delay
 import javax.inject.Inject
 
@@ -13,13 +18,13 @@ import javax.inject.Inject
  */
 class GetLocationUseCase @Inject constructor(
     private val locationRepository: LocationRepository,
-    @com.watermark.camera.di.IoDispatcher dispatcher: CoroutineDispatcher
-) : UseCase<GetLocationUseCase.Params, LocationData>(dispatcher) {
+    @com.watermark.camera.di.IoDispatcher private val io: CoroutineDispatcher
+) : UseCase<GetLocationUseCase.Params, LocationData>(io) {
 
     companion object {
         private const val TAG = "GetLocationUC"
-        private const val DEFAULT_TIMEOUT_MS = 2000L
-        private const val MAX_ATTEMPTS = 3
+        private const val DEFAULT_TIMEOUT_MS = 15_000L
+        private const val MAX_ATTEMPTS = 1
         private const val RETRY_DELAY_MS = 300L
     }
 
@@ -32,6 +37,8 @@ class GetLocationUseCase @Inject constructor(
     /** 供界面显示「未授权 / 获取中 / 失败」三态中的未授权态（规范 §4）。 */
     fun hasPermission(): Boolean = locationRepository.hasLocationPermission()
 
+    fun isLocationEnabled(): Boolean = locationRepository.isLocationEnabled()
+
     override suspend fun execute(params: Params): Result<LocationData> {
         if (!locationRepository.hasLocationPermission()) {
             return Result.failure(SecurityException("定位权限未授予"))
@@ -43,6 +50,8 @@ class GetLocationUseCase @Inject constructor(
                 Logger.i(TAG, "lastKnown OK")
                 return Result.success(last)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
         }
 
@@ -58,10 +67,7 @@ class GetLocationUseCase @Inject constructor(
     }
 
     suspend fun getLocationString(timeoutMs: Long = DEFAULT_TIMEOUT_MS): String {
-        return execute(Params(timeoutMs = timeoutMs)).fold(
-            onSuccess = { locationRepository.formatForWatermark(it) },
-            onFailure = { "定位失败" }
-        )
+        return getLocationWithText(timeoutMs)?.second ?: "定位失败"
     }
 
     /**
@@ -71,14 +77,31 @@ class GetLocationUseCase @Inject constructor(
      * @return null when no fix could be obtained.
      */
     suspend fun getLocationWithText(
-        timeoutMs: Long = DEFAULT_TIMEOUT_MS
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+        onFix: (LocationData) -> Unit = {}
     ): Pair<LocationData, String>? {
-        return execute(Params(timeoutMs = timeoutMs)).fold(
-            onSuccess = { it to locationRepository.formatForWatermark(it) },
+        return withContext(io) { execute(Params(timeoutMs = timeoutMs)) }.fold(
+            onSuccess = { data ->
+                onFix(data)
+                data to resolveAddress(data)
+            },
             onFailure = {
                 Logger.w(TAG, "getLocationWithText failed: ${it.message}")
                 null
             }
         )
     }
+
+    // 旧系统的同步 Geocoder 无取消接口。超时即保留坐标，迟到的结果不覆盖下一次定位。
+    private suspend fun resolveAddress(data: LocationData): String = withTimeoutOrNull(3_000L) {
+        suspendCancellableCoroutine<String> { continuation ->
+            io.dispatch(continuation.context) {
+                if (continuation.isActive) {
+                    val text = runCatching { locationRepository.formatForWatermark(data) }
+                        .getOrElse { data.coordinates() }
+                    continuation.resume(text)
+                }
+            }
+        }
+    } ?: data.coordinates()
 }

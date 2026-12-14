@@ -17,11 +17,15 @@ data class CollageUiState(
     val resultUri: String? = null,
     val error: String? = null,
 ) {
-    val canGenerate: Boolean get() = photoPaths.size >= 2 && !isGenerating
-    val requiredCount: Int get() = template.maxPhotos
+    val canGenerate: Boolean get() = countSatisfied && !isGenerating
+    val requiredCount: Int get() = template.minimumPhotos
+    val usedCount: Int get() = minOf(photoPaths.size, template.maxPhotos)
     val countSatisfied: Boolean get() = photoPaths.size >= requiredCount
     val hasResult: Boolean get() = !resultUri.isNullOrEmpty()
 }
+
+internal val CollageTemplate.minimumPhotos: Int
+    get() = if (this == CollageTemplate.VerticalLong) 2 else maxPhotos
 
 sealed interface CollageUiEvent {
     data class Saved(val uri: String) : CollageUiEvent

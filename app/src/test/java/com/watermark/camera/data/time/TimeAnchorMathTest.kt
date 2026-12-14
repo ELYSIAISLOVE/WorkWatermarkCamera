@@ -10,6 +10,13 @@ import org.junit.Test
  * Unit tests for the Android-free time anchoring math (requirement R2).
  */
 class TimeAnchorMathTest {
+    @Test fun restoreOnlyWithinKnownBoot() {
+        assertTrue(canRestoreAnchor(3, 3, 57_448, 251_000))
+        assertFalse(canRestoreAnchor(2, 3, 57_448, 251_000))
+        assertFalse(canRestoreAnchor(-1, -1, 57_448, 251_000))
+        assertFalse(canRestoreAnchor(-1, 3, 57_448, 251_000))
+        assertFalse(canRestoreAnchor(3, 3, 57_448, 100))
+    }
 
     private val anchor = TimeAnchorMath.Anchor(
         serverMs = 1_700_000_000_000L,

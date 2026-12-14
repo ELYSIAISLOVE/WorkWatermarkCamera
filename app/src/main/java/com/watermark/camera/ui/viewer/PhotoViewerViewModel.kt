@@ -6,6 +6,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.watermark.camera.domain.repository.DatabaseRepository
+import com.watermark.camera.data.repository.PhotoMedia
 import com.watermark.camera.domain.repository.MetadataRepository
 import com.watermark.camera.domain.repository.StorageRepository
 import com.watermark.camera.domain.repository.VerificationResult
@@ -40,14 +41,15 @@ class PhotoViewerViewModel @Inject constructor(
     private val databaseRepository: DatabaseRepository,
     private val metadataRepository: MetadataRepository,
     private val storageRepository: StorageRepository,
+    private val media: PhotoMedia,
 ) : ViewModel() {
 
     private companion object {
         const val TAG = "PhotoViewerVM"
     }
 
-    private val rawUri: String = savedStateHandle.get<String>(Routes.ARG_URI).orEmpty()
-    private val uri: String = runCatching { Uri.decode(rawUri) }.getOrDefault(rawUri)
+    // Navigation 已解码路由参数，保留 file:// 自身的转义序列以匹配 Room 原始键。
+    private val uri: String = savedStateHandle.get<String>(Routes.ARG_URI).orEmpty()
 
     private val _uiState = MutableStateFlow(PhotoViewerUiState(uri = uri))
     val uiState: StateFlow<PhotoViewerUiState> = _uiState.asStateFlow()
@@ -59,13 +61,19 @@ class PhotoViewerViewModel @Inject constructor(
     )
     val events: Flow<PhotoViewerUiEvent> = _events.asSharedFlow()
 
-    init {
-        load()
-    }
+    private var deleting = false
 
     fun load() {
+        if (deleting) return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
+            val available = withContext(Dispatchers.IO) {
+                runCatching { media.visible(listOf(uri)).isNotEmpty() }.getOrDefault(false)
+            }
+            if (!available) {
+                _uiState.value = PhotoViewerUiState(uri = uri, isLoading = false, missing = true)
+                return@launch
+            }
             val entity = withContext(Dispatchers.IO) {
                 runCatching { databaseRepository.getPhotoByUri(uri) }.getOrNull()
             }
@@ -74,7 +82,7 @@ class PhotoViewerViewModel @Inject constructor(
                 // 让结果页仍然能看图/分享/删除，只是不显示证据校验（本来就没有 WC1 自验码）。
                 val fallbackPath = withContext(Dispatchers.IO) { PhotoLocator.resolve(appContext, uri) }
                 if (fallbackPath == null) {
-                    _uiState.update { it.copy(isLoading = false, missing = true) }
+                    _uiState.value = PhotoViewerUiState(uri = uri, isLoading = false, missing = true)
                     return@launch
                 }
                 _uiState.update {
@@ -105,7 +113,7 @@ class PhotoViewerViewModel @Inject constructor(
                     latitude = entity.latitude,
                     longitude = entity.longitude,
                     isLoading = false,
-                    missing = false,
+                    missing = resolvedPath == null,
                     verification = if (entity.hasExifVerification) {
                         VerificationUi.Checking
                     } else {
@@ -137,7 +145,7 @@ class PhotoViewerViewModel @Inject constructor(
                 result.onSuccess { value ->
                     val ui = when (value) {
                         is VerificationResult.Authentic ->
-                            VerificationUi.Authentic("拍摄时间与原始坐标一致")
+                            VerificationUi.Authentic("照片时间校验通过")
                         is VerificationResult.Tampered -> VerificationUi.Tampered(value.reason)
                         is VerificationResult.Failed -> VerificationUi.Failed(value.reason)
                     }
@@ -162,17 +170,23 @@ class PhotoViewerViewModel @Inject constructor(
     }
 
     fun delete() {
+        val target = _uiState.value
+        if (deleting || target.isLoading || target.missing || target.filePath == null) return
+        deleting = true
         viewModelScope.launch {
             val parsed = runCatching { Uri.parse(uri) }.getOrNull()
             val ok = withContext(Dispatchers.IO) {
                 parsed != null && runCatching {
-                    storageRepository.deletePhoto(parsed).isSuccess &&
-                        databaseRepository.deletePhoto(uri).isSuccess
+                    storageRepository.deletePhoto(parsed, target.fileName).getOrThrow()
+                    databaseRepository.deletePhoto(uri).onFailure { Logger.w(TAG, "索引清理失败") }
+                    true
                 }.getOrDefault(false)
             }
             if (ok) {
                 _events.tryEmit(PhotoViewerUiEvent.Deleted)
             } else {
+                deleting = false
+                load()
                 _events.tryEmit(PhotoViewerUiEvent.Message("删除失败，请检查相册权限", isError = true))
             }
         }

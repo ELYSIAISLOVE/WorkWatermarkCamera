@@ -2,6 +2,7 @@ package com.watermark.camera.data.time
 
 import android.content.Context
 import android.os.SystemClock
+import android.provider.Settings
 import com.watermark.camera.domain.model.TrustedTime
 import com.watermark.camera.util.Logger
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -41,6 +42,7 @@ class TrustedTimeProvider @Inject constructor(
         private const val KEY_OFFSET = "anchor_offset_ms"
         private const val KEY_UNCERTAINTY = "anchor_uncertainty_ms"
         private const val KEY_LAST_SYNC = "anchor_last_sync_at"
+        private const val KEY_BOOT = "anchor_boot_count"
         private const val CONNECT_TIMEOUT_MS = 4_000
         private const val MIN_SYNC_INTERVAL_MS = 5 * 60_000L
         private const val PERIODIC_INTERVAL_MS = 60 * 60_000L
@@ -56,6 +58,11 @@ class TrustedTimeProvider @Inject constructor(
     }
 
     private val prefs = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+    private val bootCount by lazy {
+        runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1) }
+            .getOrDefault(-1)
+    }
+    @Volatile private var currentAnchor: TimeAnchorMath.Anchor? = null
     private val syncMutex = Mutex()
 
     @Volatile
@@ -86,12 +93,12 @@ class TrustedTimeProvider @Inject constructor(
             val previous = readAnchor()
             val wallNow = System.currentTimeMillis()
             if (!force && previous != null && wallNow - previous.lastSyncAtMs in 0..MIN_SYNC_INTERVAL_MS) {
-                return@withLock TimeAnchorMath.estimate(previous, SystemClock.elapsedRealtime(), wallNow)
+                return@withLock now()
             }
             val anchor = probeAll()
             if (anchor == null) {
                 Logger.w(TAG, "time sync failed on ${endpoints.size} endpoints; keeping previous anchor")
-                return@withLock TimeAnchorMath.estimate(previous, SystemClock.elapsedRealtime(), wallNow)
+                return@withLock now()
             }
             saveAnchor(anchor)
             Logger.i(
@@ -183,11 +190,14 @@ class TrustedTimeProvider @Inject constructor(
     // region persistence
 
     private fun readAnchor(): TimeAnchorMath.Anchor? {
+        currentAnchor?.let { return it }
         val server = prefs.getLong(KEY_SERVER, 0L)
         if (server <= 0L) return null
+        val elapsed = prefs.getLong(KEY_ELAPSED, -1L)
+        if (!canRestoreAnchor(prefs.getInt(KEY_BOOT, -1), bootCount, elapsed, SystemClock.elapsedRealtime())) return null
         return TimeAnchorMath.Anchor(
             serverMs = server,
-            elapsedMs = prefs.getLong(KEY_ELAPSED, 0L),
+            elapsedMs = elapsed,
             offsetMs = prefs.getLong(KEY_OFFSET, 0L),
             uncertaintyMs = prefs.getLong(KEY_UNCERTAINTY, 0L),
             lastSyncAtMs = prefs.getLong(KEY_LAST_SYNC, 0L)
@@ -195,7 +205,9 @@ class TrustedTimeProvider @Inject constructor(
     }
 
     private fun saveAnchor(anchor: TimeAnchorMath.Anchor) {
+        currentAnchor = anchor
         prefs.edit()
+            .putInt(KEY_BOOT, bootCount)
             .putLong(KEY_SERVER, anchor.serverMs)
             .putLong(KEY_ELAPSED, anchor.elapsedMs)
             .putLong(KEY_OFFSET, anchor.offsetMs)
@@ -206,3 +218,7 @@ class TrustedTimeProvider @Inject constructor(
 
     // endregion
 }
+
+// elapsedRealtime has no common origin across boots. Legacy entries lack a boot id.
+internal fun canRestoreAnchor(savedBoot: Int, boot: Int, savedElapsed: Long, elapsed: Long): Boolean =
+    boot >= 0 && savedBoot == boot && savedElapsed in 0L..elapsed

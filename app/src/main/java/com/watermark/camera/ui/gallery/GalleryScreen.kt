@@ -5,6 +5,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -74,13 +76,15 @@ fun GalleryScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val feedback = rememberFeedbackState()
-    val deletion = androidx.compose.runtime.key(state.selectedUris) { rememberDeleteRequest() }
+    val confirmed = state.selectedUris
+    val deletion = androidx.compose.runtime.key(confirmed) { rememberDeleteRequest() }
     val gridState = rememberLazyGridState()
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         consumeDeletedUri()?.let(viewModel::onViewerDeleted)
+        viewModel.refresh()
     }
 
-    BackHandler(enabled = state.selectionMode) { viewModel.clearSelection() }
+    BackHandler { if (state.selectionMode) viewModel.clearSelection() else onBack() }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
@@ -93,7 +97,7 @@ fun GalleryScreen(
         }
     }
 
-    LaunchedEffect(gridState, state.hasMore) {
+    LaunchedEffect(gridState, state.hasMore, state.isLoading) {
         snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
             .collect { last ->
                 if (last >= 0 && state.items.isNotEmpty() && last >= state.items.size - 6) {
@@ -130,7 +134,7 @@ fun GalleryScreen(
                 }
 
                 state.isEmpty -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
                         WmEmptyState(
                             icon = painterResource(R.drawable.ic_ui_photo),
                             title = "还没有照片",
@@ -195,7 +199,7 @@ fun GalleryScreen(
         if (deletion.count > 0) {
             DeleteFeedback(
                 request = deletion,
-                onDelete = viewModel::deleteSelected,
+                onDelete = { viewModel.deleteSelected(confirmed) },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .systemBarsPadding()

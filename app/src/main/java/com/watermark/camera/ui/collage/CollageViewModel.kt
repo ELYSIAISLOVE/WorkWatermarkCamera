@@ -64,11 +64,7 @@ class CollageViewModel @Inject constructor(
             _uiState.update { state ->
                 state.copy(
                     photoPaths = paths,
-                    template = if (paths.size >= state.template.maxPhotos) {
-                        state.template
-                    } else {
-                        bestTemplateFor(paths.size)
-                    },
+                    template = bestTemplateFor(paths.size),
                     error = null,
                 )
             }
@@ -76,9 +72,13 @@ class CollageViewModel @Inject constructor(
         }
     }
 
-    private fun bestTemplateFor(count: Int): CollageTemplate =
-        CollageTemplate.ALL.filter { it.maxPhotos <= count }.maxByOrNull { it.maxPhotos }
-            ?: CollageTemplate.Grid2
+    // 优先用完所选照片，避免默认四宫格悄悄丢掉第五张以后的照片。
+    private fun bestTemplateFor(count: Int): CollageTemplate = when (count) {
+        1, 2 -> CollageTemplate.Grid2
+        4 -> CollageTemplate.Grid4
+        9 -> CollageTemplate.Grid9
+        else -> CollageTemplate.VerticalLong
+    }
 
     private fun refreshLocation() {
         if (!getLocationUseCase.hasPermission()) return
@@ -126,7 +126,7 @@ class CollageViewModel @Inject constructor(
             spacingPx = (state.spacingDp * density).toInt(),
             cornerRadiusPx = state.cornerDp * density,
         )
-        val paths = state.photoPaths.take(state.requiredCount)
+        val paths = state.photoPaths.take(state.usedCount)
 
         _uiState.update {
             it.copy(

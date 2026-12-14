@@ -70,8 +70,10 @@ fun PhotoViewerScreen(
     val deletion = rememberDeleteRequest()
     val interaction = remember { MutableInteractionSource() }
 
-    LaunchedEffect(Unit) {
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         viewModel.load()
+    }
+    LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
             when (event) {
                 is PhotoViewerUiEvent.Deleted -> onDeleted()
@@ -109,6 +111,8 @@ fun PhotoViewerScreen(
                 )
             } else if (state.isLoading) {
                 CircularProgressIndicator()
+            } else if (state.missing) {
+                Text("照片已移除或暂时无法读取", color = Color.White)
             }
         }
 
@@ -132,6 +136,7 @@ fun PhotoViewerScreen(
                 WmIconButton(
                     icon = painterResource(R.drawable.ic_ui_share),
                     contentDescription = "分享",
+                    enabled = !state.isLoading && !state.missing,
                     onClick = {
                         val path = viewModel.sharePath()
                         if (path == null) {
@@ -164,6 +169,7 @@ fun PhotoViewerScreen(
                 WmIconButton(
                     icon = painterResource(R.drawable.ic_ui_delete),
                     contentDescription = "删除",
+                    enabled = !state.isLoading && !state.missing,
                     onClick = { deletion.start(1) },
                     tint = Color.White,
                 )
@@ -209,7 +215,7 @@ fun PhotoViewerScreen(
                         )
                     }
                 }
-                VerificationRow(ui = state.verification, onVerify = viewModel::verify)
+                if (!state.missing) VerificationRow(ui = state.verification, onVerify = viewModel::verify)
             }
         }
 

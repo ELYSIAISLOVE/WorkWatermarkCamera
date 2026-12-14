@@ -53,6 +53,8 @@ interface LocationRepository {
      */
     fun isGpsEnabled(): Boolean
 
+    fun isLocationEnabled(): Boolean = isGpsEnabled()
+
     /**
      * Format location for watermark display.
      *
@@ -83,7 +85,13 @@ data class LocationData(
     val timestamp: Long,
     val constellations: String = "",
     val beidouUsed: Boolean = false
-)
+) {
+    fun coordinates(): String = String.format(
+        java.util.Locale.US, "%.4f°%s, %.4f°%s",
+        kotlin.math.abs(latitude), if (latitude >= 0) "N" else "S",
+        kotlin.math.abs(longitude), if (longitude >= 0) "E" else "W"
+    )
+}
 
 /**
  * Location state.

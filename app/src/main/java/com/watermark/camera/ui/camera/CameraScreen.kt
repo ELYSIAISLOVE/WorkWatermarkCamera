@@ -1,20 +1,29 @@
 package com.watermark.camera.ui.camera
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.display.DisplayManager
+import android.net.Uri
+import android.provider.Settings
+import android.view.Surface
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -22,12 +31,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalView
+import androidx.lifecycle.Lifecycle
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.runtime.collectAsState
@@ -40,7 +53,6 @@ import com.watermark.camera.ui.design.components.WmCard
 import com.watermark.camera.ui.design.components.WmOverlayProgress
 import com.watermark.camera.ui.design.components.WmPrimaryButton
 import com.watermark.camera.ui.design.components.WmSecondaryButton
-import com.watermark.camera.ui.design.tokens.WmRadius
 import com.watermark.camera.ui.design.tokens.WmSize
 import com.watermark.camera.ui.design.tokens.WmSpace
 import com.watermark.camera.ui.design.tokens.WmTypography
@@ -49,8 +61,7 @@ import com.watermark.camera.util.OrientationHelper
 /**
  * P-01 相机页（docs/16 §4）。
  *
- * 取景区恒深色；控件一律浮在画面上，底部只保留「模板条 + 快门行」两组，
- * 其余编辑动作收进单一水印面板（一次只开一个面板）。
+ * 取景区与两条控制栏分开。横屏沿手机物理短边排列，系统负责文字正立。
  */
 @Composable
 fun CameraScreen(
@@ -69,33 +80,58 @@ fun CameraScreen(
                 PackageManager.PERMISSION_GRANTED
         )
     }
-    var panelOpen by remember { mutableStateOf(false) }
+    var panelOpen by rememberSaveable { mutableStateOf(false) }
+    var editContent by rememberSaveable { mutableStateOf(false) }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
-    var orientation by remember { mutableStateOf(OrientationHelper.DeviceOrientation.PORTRAIT) }
+    val rotation = rememberDisplayRotation()
 
     val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        cameraGranted = granted
+        if (!granted) feedback.error("未获得相机权限，无法预览画面")
+    }
+    val locationPermissions = arrayOf(
+        Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION,
+    )
+    var locationDenied by rememberSaveable { mutableStateOf(false) }
+    val locationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
     ) { result ->
-        cameraGranted = result[Manifest.permission.CAMERA] == true ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-            PackageManager.PERMISSION_GRANTED
-        if (!cameraGranted) {
-            feedback.error("未获得相机权限，无法预览画面")
-        } else {
-            viewModel.refreshLocation()
+        locationDenied = result.values.none { it }
+        if (locationDenied) feedback.show("未授权定位，再点地点可到设置中开启")
+        viewModel.refreshLocation()
+    }
+    val updateLocation: () -> Unit = {
+        val granted = locationPermissions.any {
+            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+        }
+        val settings = when {
+            !granted && locationDenied -> Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"),
+            )
+            granted && !viewModel.isLocationEnabled() -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+            else -> null
+        }
+        when {
+            settings != null -> runCatching { context.startActivity(settings) }
+                .onFailure { feedback.error("请在系统设置中开启定位和地点权限") }
+            !granted -> locationLauncher.launch(locationPermissions)
+            else -> {
+                locationDenied = false
+                viewModel.refreshLocation()
+            }
         }
     }
 
-    // 方向：单一 OrientationHelper，同时喂预览水印与成片参数，不做旋转角换算。
-    DisposableEffect(Unit) {
-        val helper = OrientationHelper(context)
-        helper.startListening { updated ->
-            orientation = updated
-            viewModel.setDeviceOrientation(updated)
-        }
-        orientation = helper.getCurrentOrientation()
-        viewModel.setDeviceOrientation(orientation)
-        onDispose { helper.stopListening() }
+    // CameraX 在绑定时以显示方向为目标，解码已应用 imageInfo.rotationDegrees。
+    // 同一取景窗口直接翻转 180° 时 Activity 不重建，只补偿这个差值。
+    val targetRotation = remember(previewView, cameraGranted) { rotation }
+    LaunchedEffect(rotation, targetRotation) {
+        viewModel.setDeviceOrientation(
+            if (kotlin.math.abs(rotation - targetRotation) == 2) OrientationHelper.DeviceOrientation.UPSIDE_DOWN
+            else OrientationHelper.DeviceOrientation.PORTRAIT
+        )
     }
 
     // 预览：拿到 PreviewView 且已授权后启动；离开页面立刻释放，避免占用摄像头。
@@ -122,74 +158,86 @@ fun CameraScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(Color(0xFF101315))
+            .systemBarsPadding()
+            .displayCutoutPadding()
     ) {
-        CameraViewFinder(
-            state = state,
-            gridLines = false,
-            deviceOrientation = orientation,
-            onPreviewAttached = { previewView = it },
-            onTapFocus = viewModel::tapToFocus,
-            onDragPosition = { nx, ny, slot -> viewModel.applyLiveOverlayConfig(nx, ny, slot) },
-            onCardClick = { panelOpen = true },
-            modifier = Modifier.fillMaxSize(),
-        )
-
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .systemBarsPadding()
-        ) {
+        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            val landscape = maxWidth > maxHeight
+            val portLeft = rotation == Surface.ROTATION_270 || rotation == Surface.ROTATION_180
+            val inset = ((minOf(maxWidth, maxHeight) - 208.dp) / 2).coerceIn(0.dp, 24.dp)
+            val tools = if (landscape) {
+                Modifier.align(if (portLeft) AbsoluteAlignment.CenterRight else AbsoluteAlignment.CenterLeft)
+                    .fillMaxHeight().width(88.dp).padding(vertical = inset)
+            } else {
+                Modifier.align(Alignment.TopCenter).fillMaxWidth().height(72.dp).padding(horizontal = inset)
+            }
+            val actions = if (landscape) {
+                Modifier.align(if (portLeft) AbsoluteAlignment.CenterLeft else AbsoluteAlignment.CenterRight)
+                    .fillMaxHeight().width(WmSize.controlRow).padding(vertical = inset)
+            } else {
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(WmSize.controlRow)
+                    .padding(horizontal = inset)
+            }
+            Box(
+                if (landscape) Modifier.fillMaxSize().padding(horizontal = WmSize.controlRow)
+                else Modifier.fillMaxSize().padding(top = 72.dp, bottom = WmSize.controlRow),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.aspectRatio(if (landscape) 4f / 3f else 3f / 4f)) {
+                    CameraViewFinder(
+                        state = state,
+                        gridLines = false,
+                        deviceOrientation = OrientationHelper.DeviceOrientation.PORTRAIT,
+                        onPreviewAttached = { previewView = it },
+                        onTapFocus = viewModel::tapToFocus,
+                        onDragPosition = { nx, ny, slot -> viewModel.applyLiveOverlayConfig(nx, ny, slot) },
+                        onCardClick = { editContent = true; panelOpen = true },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    CameraStatusCapsule(
+                        locationText = state.locationText,
+                        timeBadge = state.timeBadge,
+                        onLocationClick = updateLocation,
+                        modifier = Modifier.align(Alignment.TopCenter).padding(WmSpace.x2),
+                    )
+                    DragHintBubble(
+                        visible = state.dragHintVisible,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
+            }
             CameraTopControls(
+                vertical = landscape,
+                portLeft = portLeft,
                 hasFlash = state.hasFlash,
                 flashMode = state.flashMode,
                 onToggleFlash = viewModel::toggleFlash,
-                onOpenGallery = onOpenGallery,
                 onOpenSettings = onOpenSettings,
-            )
-
-            CameraStatusCapsule(
-                locationText = state.locationText,
-                timeBadge = state.timeBadge,
-                modifier = Modifier.padding(horizontal = WmSpace.x3, vertical = WmSpace.x1),
-            )
-
-            Spacer(Modifier.weight(1f))
-
-            DragHintBubble(
-                visible = state.dragHintVisible,
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .padding(bottom = WmSpace.x2),
-            )
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = WmSpace.x3)
+                modifier = tools,
             ) {
                 ZoomChips(
                     ratio = state.zoomRatio,
                     min = state.minZoom,
                     max = state.maxZoom,
                     onSelect = viewModel::setZoomRatio,
-                    modifier = Modifier.padding(bottom = WmSpace.x2),
+                    vertical = landscape,
+                    modifier = if (landscape) Modifier.padding(vertical = 64.dp)
+                        else Modifier.padding(horizontal = 64.dp),
                 )
-                TemplateStrip(
-                    current = state.config.template,
-                    onSelect = viewModel::applyTemplate,
-                    onEdit = { panelOpen = true },
-                    modifier = Modifier.padding(bottom = WmSpace.x2),
-                )
-                CaptureRow(
-                    recentPath = state.recentPhotoUri,
-                    canCapture = state.canCapture,
-                    onOpenGallery = onOpenGallery,
-                    onCapture = viewModel::capture,
-                    modifier = Modifier.height(WmSize.controlRow),
-                )
-                Spacer(Modifier.height(WmSpace.x2))
             }
+            CaptureRow(
+                vertical = landscape,
+                portLeft = portLeft,
+                recentUri = state.recentPhotoUri,
+                canCapture = state.canCapture,
+                onOpenGallery = {
+                    if (lifecycleOwner.lifecycle.currentState == Lifecycle.State.RESUMED) onOpenGallery()
+                },
+                onCapture = viewModel::capture,
+                onWatermark = { editContent = false; panelOpen = true },
+                modifier = actions,
+            )
         }
 
         if (state.progressVisible) {
@@ -202,15 +250,7 @@ fun CameraScreen(
 
         if (!cameraGranted) {
             PermissionCard(
-                onRequest = {
-                    permissionLauncher.launch(
-                        arrayOf(
-                            Manifest.permission.CAMERA,
-                            Manifest.permission.ACCESS_FINE_LOCATION,
-                            Manifest.permission.ACCESS_COARSE_LOCATION,
-                        )
-                    )
-                },
+                onRequest = { permissionLauncher.launch(Manifest.permission.CAMERA) },
                 modifier = Modifier.align(Alignment.Center),
             )
         }
@@ -227,13 +267,13 @@ fun CameraScreen(
             state = feedback,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .systemBarsPadding()
                 .padding(bottom = WmSize.controlRow),
         )
     }
 
     if (panelOpen) {
         WatermarkPanel(
+            editContent = editContent,
             config = state.config,
             onDismiss = { panelOpen = false },
             onTemplate = viewModel::applyTemplate,
@@ -247,6 +287,36 @@ fun CameraScreen(
             onPosition = { position: WatermarkPosition -> viewModel.setPosition(position) },
         )
     }
+}
+
+/** 左右横屏直接翻转时 Configuration.orientation 不变，仍需交换物理两侧。 */
+@Composable
+private fun rememberDisplayRotation(): Int {
+    val view = LocalView.current
+    var rotation by remember(view) { mutableStateOf(view.display?.rotation ?: Surface.ROTATION_0) }
+    DisposableEffect(view) {
+        val manager = view.context.getSystemService(DisplayManager::class.java)
+        val listener = object : DisplayManager.DisplayListener {
+            override fun onDisplayChanged(displayId: Int) {
+                val display = view.display ?: return
+                if (display.displayId == displayId) rotation = display.rotation
+            }
+            override fun onDisplayAdded(displayId: Int) = Unit
+            override fun onDisplayRemoved(displayId: Int) = Unit
+        }
+        manager?.registerDisplayListener(listener, null)
+        // 180° 翻转时显示回调可能早于窗口更新，在布局完成后重新读取方向。
+        val layoutListener = android.view.ViewTreeObserver.OnGlobalLayoutListener {
+            rotation = view.display?.rotation ?: rotation
+        }
+        view.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
+        rotation = view.display?.rotation ?: rotation
+        onDispose {
+            manager?.unregisterDisplayListener(listener)
+            view.viewTreeObserver.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layoutListener)
+        }
+    }
+    return rotation
 }
 
 @Composable
@@ -263,7 +333,7 @@ private fun PermissionCard(onRequest: () -> Unit, modifier: Modifier = Modifier)
                 color = colors.primaryText,
             )
             Text(
-                text = "用于取景与拍摄。地点权限只在水印写入坐标时使用，可稍后开启。",
+                text = "用于取景与拍摄。需要地点水印时，轻点取景区上方的地点即可授权。",
                 style = WmTypography.bodyMedium,
                 color = colors.onSurfaceVariant,
             )

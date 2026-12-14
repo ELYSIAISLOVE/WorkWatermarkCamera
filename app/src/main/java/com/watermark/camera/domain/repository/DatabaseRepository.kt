@@ -72,6 +72,12 @@ interface DatabaseRepository {
 
     // ---- 相册分页 / 搜索 / 批量删除（2026-11 相册重做新增）----
 
+    /** 保留系统当前可见的照片，按时间倒序，回收站恢复后可再次出现。 */
+    suspend fun visibleUris(): List<String>
+
+    /** 按快照的 URI 顺序加载照片。 */
+    suspend fun photosFor(uris: List<String>): List<PhotoEntity>
+
     /** 按时间倒序分页。 */
     suspend fun getPage(limit: Int, offset: Int): List<PhotoEntity>
 

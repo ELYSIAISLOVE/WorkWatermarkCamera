@@ -37,6 +37,12 @@ interface PhotoDao {
     @Query("SELECT * FROM photos ORDER BY timestamp DESC")
     fun getAllPhotos(): Flow<List<PhotoEntity>>
 
+    @Query("SELECT uri FROM photos ORDER BY timestamp DESC, id DESC")
+    suspend fun orderedUris(): List<String>
+
+    @Query("SELECT * FROM photos WHERE uri IN (:uris) ORDER BY timestamp DESC, id DESC")
+    suspend fun byUris(uris: List<String>): List<PhotoEntity>
+
     /**
      * 按时间倒序分页读取（相册分页加载用）。
      */

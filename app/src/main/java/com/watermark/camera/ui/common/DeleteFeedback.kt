@@ -54,7 +54,7 @@ fun DeleteFeedback(
         AlertDialog(
             onDismissRequest = request::cancel,
             title = { Text("删除 ${request.count} 张照片？") },
-            text = { Text("删除后无法恢复。") },
+            text = { Text("这些照片也会从系统相册删除，删除后无法恢复。") },
             confirmButton = { TextButton(onClick = { commit() }) { Text("删除") } },
             dismissButton = { TextButton(onClick = request::cancel) { Text("保留") } },
         )
@@ -69,6 +69,6 @@ fun DeleteFeedback(
         Snackbar(
             modifier = modifier.padding(WmSpace.x4).semantics { liveRegion = LiveRegionMode.Polite },
             action = { TextButton(onClick = request::cancel) { Text("撤销") } },
-        ) { Text("即将删除这张照片") }
+        ) { Text("即将从应用和系统相册删除这张照片") }
     }
 }

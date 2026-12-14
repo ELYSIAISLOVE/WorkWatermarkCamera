@@ -3,6 +3,8 @@ package com.watermark.camera.ui.camera
 import android.content.Context
 import androidx.camera.core.Preview
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.watermark.camera.R
@@ -29,13 +31,15 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -100,6 +104,7 @@ class CameraViewModel @Inject constructor(
 
     private var clockJob: Job? = null
     private var locationJob: Job? = null
+    private val locationRefresh = MutableStateFlow(0L)
     private var progressJob: Job? = null
 
     init {
@@ -266,27 +271,65 @@ class CameraViewModel @Inject constructor(
         }
     }
 
+    fun isLocationEnabled(): Boolean = getLocationUseCase.isLocationEnabled()
+
     fun refreshLocation() {
-        if (locationJob?.isActive == true) return
+        locationRefresh.update { it + 1 }
+    }
+
+    private fun observeLocation(owner: LifecycleOwner) {
+        locationJob?.cancel()
         locationJob = viewModelScope.launch {
-            while (isActive) {
-                fetchLocationOnce()
-                delay(LOCATION_REFRESH_MS)
+            owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                try {
+                    locationRefresh.collectLatest {
+                        while (isActive) {
+                            fetchLocationOnce()
+                            delay(LOCATION_REFRESH_MS)
+                        }
+                    }
+                } finally {
+                    locationData = null
+                    _uiState.update { it.copy(locationState = LocationUiState.LOADING, locationText = "定位中…") }
+                }
             }
         }
     }
 
-    private suspend fun fetchLocationOnce() {
-        if (!getLocationUseCase.hasPermission()) {
-            _uiState.update {
-                it.copy(locationState = LocationUiState.DENIED, locationText = "未授权定位")
-            }
-            return
+    private fun locationUnavailable(): Boolean {
+        val denied = !getLocationUseCase.hasPermission()
+        if (!denied && isLocationEnabled()) return false
+        locationData = null
+        _uiState.update {
+            it.copy(
+                locationState = if (denied) LocationUiState.DENIED else LocationUiState.FAILED,
+                locationText = if (denied) "未授权定位" else "系统定位已关闭",
+            )
         }
-        _uiState.update { it.copy(locationState = LocationUiState.LOADING) }
-        val pair = runCatching { getLocationUseCase.getLocationWithText() }.getOrNull()
+        return true
+    }
+
+    private suspend fun fetchLocationOnce() {
+        if (locationUnavailable()) return
+        if (locationData == null) {
+            _uiState.update { it.copy(locationState = LocationUiState.LOADING, locationText = "定位中…") }
+        }
+        val pair = try {
+            getLocationUseCase.getLocationWithText { fix ->
+                if (!locationUnavailable()) {
+                    locationData = fix
+                    _uiState.update { it.copy(locationState = LocationUiState.OK, locationText = fix.coordinates()) }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.w(TAG, "Location request failed", e)
+            null
+        }
+        if (locationUnavailable()) return
+        locationData = pair?.first
         if (pair != null) {
-            locationData = pair.first
             _uiState.update {
                 it.copy(locationState = LocationUiState.OK, locationText = pair.second)
             }
@@ -294,7 +337,7 @@ class CameraViewModel @Inject constructor(
             _uiState.update {
                 it.copy(
                     locationState = LocationUiState.FAILED,
-                    locationText = if (it.locationState == LocationUiState.OK) it.locationText else "定位失败",
+                    locationText = "定位失败",
                 )
             }
         }
@@ -316,7 +359,7 @@ class CameraViewModel @Inject constructor(
                     _uiState.update { s -> s.copy(phase = CameraPhase.ERROR, errorMessage = it.message) }
                 }
         }
-        refreshLocation()
+        observeLocation(lifecycleOwner)
     }
 
     fun stopPreview() {
@@ -374,6 +417,7 @@ class CameraViewModel @Inject constructor(
         _uiState.update { it.copy(saveQueueCount = depth.coerceIn(0, maxSaveQueue)) }
 
         // 快门按下即冻结水印参数、位置、朝向与可信时间（成片必须与预览一致）
+        locationUnavailable()
         val frozen = _uiState.value
         val frozenConfig = frozen.config
         val frozenLocation = frozen.locationText

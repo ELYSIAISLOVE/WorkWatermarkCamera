@@ -44,7 +44,7 @@ interface StorageRepository {
      * @param uri The photo URI.
      * @return Result indicating success or failure.
      */
-    suspend fun deletePhoto(uri: Uri): Result<Unit>
+    suspend fun deletePhoto(uri: Uri, expectedName: String): Result<Unit>
 
     /**
      * Generate a file name based on current timestamp.
