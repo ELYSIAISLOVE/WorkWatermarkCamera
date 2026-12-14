@@ -1,0 +1,29 @@
+package com.watermark.camera.ui.collage
+
+import androidx.compose.runtime.Immutable
+import com.watermark.camera.data.collage.CollageTemplate
+
+@Immutable
+data class CollageUiState(
+    val photoPaths: List<String> = emptyList(),
+    val template: CollageTemplate = CollageTemplate.Grid4,
+    val projectText: String = "",
+    val locationText: String = "",
+    val spacingDp: Float = 4f,
+    val cornerDp: Float = 0f,
+    val isGenerating: Boolean = false,
+    val progress: Float = 0f,
+    val progressLabel: String = "",
+    val resultUri: String? = null,
+    val error: String? = null,
+) {
+    val canGenerate: Boolean get() = photoPaths.size >= 2 && !isGenerating
+    val requiredCount: Int get() = template.maxPhotos
+    val countSatisfied: Boolean get() = photoPaths.size >= requiredCount
+    val hasResult: Boolean get() = !resultUri.isNullOrEmpty()
+}
+
+sealed interface CollageUiEvent {
+    data class Saved(val uri: String) : CollageUiEvent
+    data class Message(val text: String, val isError: Boolean = false) : CollageUiEvent
+}

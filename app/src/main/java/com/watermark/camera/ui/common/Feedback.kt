@@ -1,62 +1,107 @@
 package com.watermark.camera.ui.common
 
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
-import android.view.View
-import android.widget.Toast
-import androidx.annotation.StringRes
-import com.google.android.material.snackbar.Snackbar
-import com.watermark.camera.R
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
+import com.watermark.camera.ui.design.WmTheme
+import com.watermark.camera.ui.design.a11y.WmAnnouncer
+import com.watermark.camera.ui.design.tokens.WmRadius
+import com.watermark.camera.ui.design.tokens.WmSpace
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /**
- * 统一提示出口（依据 `docs/08-交互与界面设计规范.md` §7「提示」）：
+ * 反馈承载位（docs/16 §3.6 / B-15）。
  *
- * - [light] 成功/纯信息：短 Toast，不打断操作；
- * - [actionable] 需要用户处理（失败、可重试、需授权）：Snackbar，可带动作按钮，
- *   默认常驻到用户处理或 10 秒后自动消失；
- * - 破坏性操作（删除整批、丢弃编辑）仍用 AlertDialog，见各页面。
- *
- * 约定：**错误一律不用 Toast**。
+ * 旧实现的问题：成功只有 Toast、保存队列只有计数没有视图、错误弹对话框。
+ * 这里统一为"页面内 Snackbar + 同文案读屏播报"，并支持"撤销"动作（删除 10 秒内可撤回）。
+ * 视觉与听觉共用一条文案，避免两套说法。
  */
-object Feedback {
+@Stable
+class FeedbackState internal constructor(
+    private val scope: CoroutineScope,
+    private val announcer: WmAnnouncer,
+    internal val hostState: SnackbarHostState,
+) {
+    private var job: Job? = null
 
-    /** 轻量提示：仅用于成功与纯信息。 */
-    fun light(view: View, message: CharSequence) {
-        Toast.makeText(view.context, message, Toast.LENGTH_SHORT).show()
-    }
-
-    /** 需要用户处理的提示，常驻直到用户操作或超时。 */
-    fun actionable(
-        view: View,
-        message: CharSequence,
-        @StringRes actionLabel: Int? = null,
-        action: (() -> Unit)? = null
+    fun show(
+        message: String,
+        actionLabel: String? = null,
+        long: Boolean = false,
+        onAction: (() -> Unit)? = null,
     ) {
-        val bar = Snackbar.make(view, message, Snackbar.LENGTH_INDEFINITE)
-        if (actionLabel != null && action != null) {
-            bar.setAction(actionLabel) { action() }
-        } else {
-            // 没有动作按钮时不要一直占屏，10 秒后自动收起
-            bar.duration = 10_000
+        if (message.isBlank()) return
+        announcer.announce(message)
+        job?.cancel()
+        job = scope.launch {
+            val result = hostState.showSnackbar(
+                message = message,
+                actionLabel = actionLabel,
+                withDismissAction = actionLabel == null,
+                duration = if (long || actionLabel != null) {
+                    SnackbarDuration.Long
+                } else {
+                    SnackbarDuration.Short
+                },
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                onAction?.invoke()
+            }
         }
-        bar.show()
     }
 
-    /** 需要用户处理且应引导到系统设置的提示。 */
-    fun needsPermission(view: View, message: CharSequence) {
-        actionable(view, message, R.string.permission_go_settings) {
-            openAppSettings(view.context)
-        }
+    /** 可撤销操作：删除照片后 10 秒内可撤回（对应 integers.delete_undo_seconds）。 */
+    fun undoable(message: String, undoLabel: String = "撤销", onUndo: () -> Unit) {
+        show(message = message, actionLabel = undoLabel, long = true, onAction = onUndo)
     }
 
-    /** 直接打开本应用的系统设置页。 */
-    fun openAppSettings(context: Context) {
-        val intent = Intent(
-            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-            Uri.fromParts("package", context.packageName, null)
-        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(intent) }
+    fun error(message: String, retryLabel: String? = null, onRetry: (() -> Unit)? = null) {
+        show(message = message, actionLabel = retryLabel, long = true, onAction = onRetry)
+    }
+
+    fun dismiss() {
+        job?.cancel()
+        hostState.currentSnackbarData?.dismiss()
+    }
+}
+
+@Composable
+fun rememberFeedbackState(): FeedbackState {
+    val scope = rememberCoroutineScope()
+    val host = remember { SnackbarHostState() }
+    val announcer = WmTheme.announcer
+    return remember(scope, host, announcer) { FeedbackState(scope, announcer, host) }
+}
+
+/**
+ * Snackbar 承载组件：放在 Scaffold 的 snackbarHost 槽位。
+ * 用 surfaceRaised 而非反色，保证明暗主题下都清晰且不抢主色。
+ */
+@Composable
+fun FeedbackHost(state: FeedbackState, modifier: Modifier = Modifier) {
+    val colors = WmTheme.colors
+    SnackbarHost(
+        hostState = state.hostState,
+        modifier = modifier.padding(WmSpace.x4),
+    ) { data ->
+        Snackbar(
+            snackbarData = data,
+            shape = RoundedCornerShape(WmRadius.medium),
+            containerColor = colors.surfaceRaised,
+            contentColor = colors.onSurface,
+            actionColor = colors.primaryText,
+            dismissActionContentColor = colors.onSurfaceVariant,
+        )
     }
 }

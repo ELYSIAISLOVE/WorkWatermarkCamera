@@ -20,6 +20,7 @@ object UiPrefs {
     const val SHUTTER_SOUND = "shutter_sound"
     const val HINT_DRAG_SEEN = "hint_drag_seen"
     const val HINT_FILL_SEEN = "hint_fill_seen"
+    const val ONBOARDING_SEEN = "onboarding_seen"
 
     const val THEME_SYSTEM = "system"
     const val THEME_LIGHT = "light"
@@ -54,4 +55,48 @@ object UiPrefs {
     fun haptics(context: Context): Boolean = get(context).getBoolean(HAPTICS, true)
 
     fun shutterSound(context: Context): Boolean = get(context).getBoolean(SHUTTER_SOUND, true)
+
+    /** 首次使用提示是否已看过（拖动水印卡片 / 拍摄后补充信息）。 */
+    fun hintDragSeen(context: Context): Boolean = get(context).getBoolean(HINT_DRAG_SEEN, false)
+
+    fun hintFillSeen(context: Context): Boolean = get(context).getBoolean(HINT_FILL_SEEN, false)
+
+    /** 首启授权说明页是否已走过（B-19：权限按需请求，不每次回前台重复）。 */
+    fun onboardingSeen(context: Context): Boolean =
+        get(context).getBoolean(ONBOARDING_SEEN, false)
+
+    // ---- 写入侧：设置页改动即时生效，因此只提供最小的 set 集合 ----
+
+    fun setThemeMode(context: Context, mode: String) {
+        get(context).edit().putString(THEME, mode).apply()
+        applyTheme(context)
+    }
+
+    fun setKeepScreenOn(context: Context, value: Boolean) {
+        get(context).edit().putBoolean(KEEP_SCREEN_ON, value).apply()
+    }
+
+    fun setGridLines(context: Context, value: Boolean) {
+        get(context).edit().putBoolean(GRID_LINES, value).apply()
+    }
+
+    fun setHaptics(context: Context, value: Boolean) {
+        get(context).edit().putBoolean(HAPTICS, value).apply()
+    }
+
+    fun setShutterSound(context: Context, value: Boolean) {
+        get(context).edit().putBoolean(SHUTTER_SOUND, value).apply()
+    }
+
+    fun setHintDragSeen(context: Context, value: Boolean) {
+        get(context).edit().putBoolean(HINT_DRAG_SEEN, value).apply()
+    }
+
+    fun setHintFillSeen(context: Context, value: Boolean) {
+        get(context).edit().putBoolean(HINT_FILL_SEEN, value).apply()
+    }
+
+    fun setOnboardingSeen(context: Context, value: Boolean) {
+        get(context).edit().putBoolean(ONBOARDING_SEEN, value).apply()
+    }
 }

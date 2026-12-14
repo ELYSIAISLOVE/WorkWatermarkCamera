@@ -2,7 +2,6 @@ plugins {
     id 'com.android.application'
     id 'org.jetbrains.kotlin.android'
     id 'com.google.dagger.hilt.android'
-    id 'androidx.navigation.safeargs.kotlin'
     id 'kotlin-kapt'
     id 'kotlin-parcelize'
 }
@@ -72,8 +71,14 @@ android {
         jvmTarget = '17'
     }
 
+    // Compose Compiler 1.5.8 对应 Kotlin 1.9.22（与根 build.gradle 的 kotlin_version 对齐）
+    composeOptions {
+        kotlinCompilerExtensionVersion compose_compiler_version
+    }
+
     buildFeatures {
-        viewBinding true
+        compose true
+        viewBinding false
         dataBinding false
         buildConfig true
     }
@@ -106,19 +111,26 @@ dependencies {
     implementation "com.google.android.material:material:$material_version"
     implementation "androidx.constraintlayout:constraintlayout:$constraintlayout_version"
     implementation "androidx.activity:activity-ktx:$activity_ktx_version"
-    implementation "androidx.fragment:fragment-ktx:$fragment_ktx_version"
-    implementation "androidx.preference:preference-ktx:$preference_version"
+    implementation "androidx.activity:activity-compose:$activity_ktx_version"
+
+    // ==================== Compose（BOM 统一版本）====================
+    implementation platform("androidx.compose:compose-bom:$compose_bom_version")
+    implementation "androidx.compose.ui:ui"
+    implementation "androidx.compose.ui:ui-graphics"
+    implementation "androidx.compose.foundation:foundation"
+    implementation "androidx.compose.material3:material3"
+    implementation "androidx.compose.ui:ui-tooling-preview"
+    debugImplementation "androidx.compose.ui:ui-tooling"
 
     // ==================== Lifecycle ====================
     implementation "androidx.lifecycle:lifecycle-viewmodel-ktx:$lifecycle_version"
     implementation "androidx.lifecycle:lifecycle-livedata-ktx:$lifecycle_version"
     implementation "androidx.lifecycle:lifecycle-runtime-ktx:$lifecycle_version"
-    implementation "androidx.lifecycle:lifecycle-service:$lifecycle_version"
-    implementation "androidx.lifecycle:lifecycle-common-java8:$lifecycle_version"
+    implementation "androidx.lifecycle:lifecycle-runtime-compose:$lifecycle_version"
+    implementation "androidx.lifecycle:lifecycle-viewmodel-compose:$lifecycle_version"
 
     // ==================== Navigation ====================
-    implementation "androidx.navigation:navigation-fragment-ktx:$navigation_version"
-    implementation "androidx.navigation:navigation-ui-ktx:$navigation_version"
+    implementation "androidx.navigation:navigation-compose:$navigation_version"
 
     // ==================== CameraX ====================
     implementation "androidx.camera:camera-core:$camerax_version"
@@ -131,7 +143,7 @@ dependencies {
     // ==================== Hilt (DI) ====================
     implementation "com.google.dagger:hilt-android:$hilt_version"
     kapt "com.google.dagger:hilt-compiler:$hilt_version"
-    implementation 'androidx.hilt:hilt-navigation-fragment:1.1.0'
+    implementation "androidx.hilt:hilt-navigation-compose:$hilt_navigation_compose_version"
 
     // ==================== Room (Database) ====================
     implementation "androidx.room:room-runtime:$room_version"

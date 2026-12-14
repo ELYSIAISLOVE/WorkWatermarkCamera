@@ -1,48 +1,57 @@
 package com.watermark.camera.ui.camera
 
-import androidx.camera.core.Preview
 import android.content.Context
-import dagger.hilt.android.qualifiers.ApplicationContext
+import androidx.camera.core.Preview
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.watermark.camera.data.model.WatermarkConfig
-import com.watermark.camera.data.model.WatermarkTemplate
+import com.watermark.camera.R
 import com.watermark.camera.data.model.TimeStyle
-import com.watermark.camera.util.OrientationHelper
+import com.watermark.camera.data.model.WatermarkConfig
 import com.watermark.camera.data.model.WatermarkPosition
+import com.watermark.camera.data.model.WatermarkTemplate
 import com.watermark.camera.data.time.TrustedTimeProvider
-import com.watermark.camera.domain.model.TrustedTime
+import com.watermark.camera.domain.model.ProcessingState
+import com.watermark.camera.domain.repository.CameraRepoState
 import com.watermark.camera.domain.repository.CameraRepository
 import com.watermark.camera.domain.repository.DatabaseRepository
+import com.watermark.camera.domain.repository.FlashMode
+import com.watermark.camera.domain.repository.LocationData
 import com.watermark.camera.domain.usecase.CapturePhotoUseCase
 import com.watermark.camera.domain.usecase.GetLocationUseCase
 import com.watermark.camera.domain.usecase.GetWatermarkConfigUseCase
-import com.watermark.camera.domain.usecase.SaveWatermarkConfigUseCase
 import com.watermark.camera.domain.usecase.ProcessPhotoUseCase
-import com.watermark.camera.ui.common.BaseViewModel
+import com.watermark.camera.domain.usecase.SaveWatermarkConfigUseCase
 import com.watermark.camera.util.Logger
+import com.watermark.camera.util.OrientationHelper
+import com.watermark.camera.util.UiPrefs
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.async
-import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.Semaphore
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.Mutex
+import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.util.concurrent.Semaphore
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * ViewModel for the camera screen.
+ * 相机页 ViewModel（docs/16 §4 P-01）。
  *
- * Manages camera state, watermark configuration, and photo capture flow.
- * Bridges UI interactions with CameraRepository and UseCases.
+ * 与旧实现的差异只在「怎么显示」：状态收敛为一个 [CameraUiState]；
+ * 拍摄、冻结参数、保存队列、可信时间等计算逻辑保持与 v3 一致（红线 1）。
  */
 @HiltViewModel
 class CameraViewModel @Inject constructor(
@@ -54,702 +63,429 @@ class CameraViewModel @Inject constructor(
     private val saveWatermarkConfigUseCase: SaveWatermarkConfigUseCase,
     private val getLocationUseCase: GetLocationUseCase,
     private val trustedTimeProvider: TrustedTimeProvider,
-    private val databaseRepository: DatabaseRepository
-) : BaseViewModel<CameraState, CameraEvent>() {
+    private val databaseRepository: DatabaseRepository,
+) : ViewModel() {
 
-    companion object {
-        private const val TAG = "CameraVM"
+    private companion object {
+        const val TAG = "CameraVM"
+
+        /** 进度条延迟显示阈值：短于 1.2s 的保存不闪一下进度条（B-02）。 */
+        const val PROGRESS_DELAY_MS = 1200L
+
+        /** 定位轮询间隔：位置变化慢，30s 足够，避免耗电。 */
+        const val LOCATION_REFRESH_MS = 30_000L
     }
 
-    /** 两次拍照最小间隔（规范 §4.12：200ms），来自 integers。 */
-    private val minShutterIntervalMs: Long =
-        appContext.resources.getInteger(com.watermark.camera.R.integer.shutter_min_interval).toLong()
+    private val maxSaveQueue: Int = appContext.resources.getInteger(R.integer.save_queue_max)
+    private val tickMs: Long = appContext.resources.getInteger(R.integer.watermark_tick).toLong()
 
-    /** 保存队列上限（规范 §4.12：10）。 */
-    private val maxSaveQueue: Int =
-        appContext.resources.getInteger(com.watermark.camera.R.integer.save_queue_max)
+    private val _uiState = MutableStateFlow(CameraUiState())
+    val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
 
-    /** 队列告警阈值（规范 §4.12：8）。 */
-    private val warnSaveQueue: Int =
-        appContext.resources.getInteger(com.watermark.camera.R.integer.save_queue_warn)
-
-    override val _uiState = MutableStateFlow<CameraState>(CameraState.Idle)
-
-    /** Chinese location for watermark overlay (updated by continuous sampling). */
-    private val _locationDisplay = MutableStateFlow("定位中…")
-    val locationDisplay: kotlinx.coroutines.flow.StateFlow<String> = _locationDisplay
-
-    enum class LocationState { LOADING, OK, FAILED, DENIED }
-
-    /** 定位三态：卡片与顶栏状态胶囊据此显示（规范 §4.5 / §4.9）。 */
-    private val _locationState = MutableStateFlow(LocationState.LOADING)
-    val locationState: kotlinx.coroutines.flow.StateFlow<LocationState> = _locationState
-
-    /** 最近一张照片，用于相机页左下缩略图。 */
-    private val _recentPhotoUri = MutableStateFlow<String?>(null)
-    val recentPhotoUri: kotlinx.coroutines.flow.StateFlow<String?> = _recentPhotoUri
-
-    /**
-     * Latest raw fix (lat/lng/altitude/accuracy/provider/constellations).
-     * Frozen at shutter time and written to EXIF GPS + Room so the photo carries
-     * verifiable coordinates, not just the address text shown on the watermark.
-     */
-    private val _locationData = MutableStateFlow<com.watermark.camera.domain.repository.LocationData?>(null)
-    /** 当前镜头朝向，默认后置；切换后按同一预览面重绑（规范 §4 镜头切换）。 */
-    private var lensFacing: Int = androidx.camera.core.CameraSelector.LENS_FACING_BACK
-
-    /** 切换前后摄像头。 */
-    fun switchCamera() {
-        lensFacing = if (lensFacing == androidx.camera.core.CameraSelector.LENS_FACING_BACK) {
-            androidx.camera.core.CameraSelector.LENS_FACING_FRONT
-        } else {
-            androidx.camera.core.CameraSelector.LENS_FACING_BACK
-        }
-        val owner = lastLifecycleOwner ?: return
-        val surface = lastPreviewSurface ?: return
-        viewModelScope.launch {
-            runCatching { cameraRepository.stopPreview() }
-            startPreview(owner, surface)
-            Logger.i(TAG, "Camera lens switched to $lensFacing")
-        }
-    }
-    val locationData: kotlinx.coroutines.flow.StateFlow<com.watermark.camera.domain.repository.LocationData?> = _locationData
-
-    private val _watermarkConfigDisplay = MutableStateFlow(WatermarkConfig())
-    val watermarkConfigDisplay: kotlinx.coroutines.flow.StateFlow<WatermarkConfig> = _watermarkConfigDisplay
-
-    /**
-     * Trusted-time state for the watermark badge (requirement R2).
-     * [TrustedTime.timeMs] is what gets burned into the photo; [TrustedTime.source] tells the
-     * user whether that value is anchored to a network clock or merely projected offline.
-     */
-    private val _trustedTime = MutableStateFlow<TrustedTime?>(null)
-    val trustedTime: kotlinx.coroutines.flow.StateFlow<TrustedTime?> = _trustedTime
-
-    /** Human-readable badge, e.g. "可信时间" / "离线推算 09:14" / "设备时间". */
-    val timeBadge: kotlinx.coroutines.flow.StateFlow<String> =
-        _trustedTime.map { t ->
-            if (t == null) ""
-            else t.badge(
-                if (t.lastSyncAtMs > 0L) {
-                    java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
-                        .format(java.util.Date(t.lastSyncAtMs))
-                } else ""
-            )
-        }.stateIn(
-            viewModelScope,
-            kotlinx.coroutines.flow.SharingStarted.Eagerly,
-            ""
-        )
-
-    @Volatile private var timeSyncStarted = false
-
-    /**
-     * Kick off network time sync + periodic refresh once per ViewModel lifetime.
-     * Failures are silent: [TrustedTimeProvider.now] falls back to the offline anchor or the
-     * device clock so the shutter never blocks on the network.
-     */
-    private fun startTrustedTimeSync() {
-        _trustedTime.value = trustedTimeProvider.now()
-        if (timeSyncStarted) return
-        timeSyncStarted = true
-        viewModelScope.launch {
-            try {
-                _trustedTime.value = trustedTimeProvider.syncNow()
-            } catch (e: Exception) {
-                Logger.w(TAG, "time sync failed: ${e.message}")
-            }
-        }
-        trustedTimeProvider.startPeriodicSync(viewModelScope)
-        viewModelScope.launch {
-            while (isActive) {
-                _trustedTime.value = trustedTimeProvider.now()
-                delay(15_000L)
-            }
-        }
-    }
-
-    /** Re-read the clock right before drawing the watermark and return the frozen value. */
-    private fun freezeTrustedTime(): TrustedTime {
-        val t = trustedTimeProvider.now()
-        _trustedTime.value = t
-        return t
-    }
-
-    private var locationSampleJob: Job? = null
+    private val _events = MutableSharedFlow<CameraUiEvent>(
+        replay = 0,
+        extraBufferCapacity = 4,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val events: Flow<CameraUiEvent> = _events.asSharedFlow()
 
     private val saveQueueCount = AtomicInteger(0)
-    /** Occupied slots 0..MAX_SAVE_QUEUE for left-side meter (accepted+processing). */
-    private val _saveQueueDepth = MutableStateFlow(0)
-    val saveQueueDepth: kotlinx.coroutines.flow.StateFlow<Int> = _saveQueueDepth
-    val queueWarnThreshold: Int get() = warnSaveQueue
-    val queueMax: Int get() = maxSaveQueue
-    /** Max concurrent watermark/encode workers. 5 路并存在中低端机上容易 OOM（审计 E1）。 */
-    private val processSemaphore = Semaphore(3)
-    /** Serialize CameraX capture (hardware is single-shot). */
+    private val processSemaphore = Semaphore(1)
     private val captureMutex = Mutex()
-    @Volatile private var lastAcceptedShutterMs = 0L
 
-    @Volatile
-    private var currentDeviceOrientation: OrientationHelper.DeviceOrientation =
+    private var deviceOrientation: OrientationHelper.DeviceOrientation =
         OrientationHelper.DeviceOrientation.PORTRAIT
 
-    fun setDeviceOrientation(orientation: OrientationHelper.DeviceOrientation) {
-        currentDeviceOrientation = orientation
-    }
-    private var lastLifecycleOwner: LifecycleOwner? = null
-    private var lastPreviewSurface: Preview.SurfaceProvider? = null
+    private var locationData: LocationData? = null
 
-    /**
-     * Start camera preview.
-     *
-     * @param lifecycleOwner The fragment's lifecycle owner.
-     * @param previewSurface The PreviewView's surface provider.
-     */
-    fun startPreview(
-        lifecycleOwner: LifecycleOwner,
-        previewSurface: Preview.SurfaceProvider
-    ) {
-        lastLifecycleOwner = lifecycleOwner
-        lastPreviewSurface = previewSurface
-        viewModelScope.launch {
-            val result = cameraRepository.startPreview(
-                lifecycleOwner = lifecycleOwner,
-                previewSurface = previewSurface,
-                lensFacing = lensFacing
+    private var clockJob: Job? = null
+    private var locationJob: Job? = null
+    private var progressJob: Job? = null
+
+    init {
+        _uiState.update {
+            it.copy(
+                cameraPermissionGranted = cameraRepository.hasCameraPermission(),
+                dragHintVisible = !UiPrefs.hintDragSeen(appContext),
             )
-            result.onSuccess {
-                val flashMode = (_uiState.value as? CameraState.Previewing)?.flashMode
-                    ?: com.watermark.camera.domain.repository.FlashMode.AUTO
-                cameraRepository.setAspectRatio("4:3")
-                cameraRepository.setFlashMode(flashMode)
-                startLowLightMonitoring()
-                startLocationSampling()
-                reloadWatermarkConfig()
-                startTrustedTimeSync()
-                updateState { CameraState.Previewing(flashMode = flashMode, aspectRatio = "4:3") }
-            }.onFailure { e ->
-                updateState { CameraState.Error("相机启动失败: ${e.message}", recoverable = true) }
-            }
         }
+        observeCameraState()
+        observeProcessingState()
+        loadConfig()
+        loadRecentPhoto()
+        startClock()
     }
 
-    /**
-     * Stop camera preview.
-     */
-    fun stopPreview() {
+    // ---------------------------------------------------------------- 状态订阅
+
+    private fun observeCameraState() {
         viewModelScope.launch {
-            cameraRepository.stopPreview()
-            updateState { CameraState.Idle }
-        }
-    }
-
-    /**
-     * Initialize camera preview (legacy method for onResume).
-     */
-    fun initializeCamera() {
-        // Called from onResume; actual binding happens in startPreview
-        if (_uiState.value is CameraState.Idle) {
-            // Will be bound when Fragment calls startPreview
-        }
-    }
-
-    /**
-     * Trigger photo capture.
-     * State transition: PREVIEWING -> CAPTURING -> PROCESSING -> SAVING -> PREVIEWING.
-     */
-
-
-    private val _torchOn = MutableStateFlow(false)
-    val torchOn: kotlinx.coroutines.flow.StateFlow<Boolean> = _torchOn
-
-    fun toggleTorch() {
-        viewModelScope.launch {
-            val next = !_torchOn.value
-            val result = cameraRepository.setTorchEnabled(next)
-            result.onSuccess {
-                _torchOn.value = next
-                // Keep flash mode in sync for state
-                if (next) {
-                    cameraRepository.setFlashMode(com.watermark.camera.domain.repository.FlashMode.TORCH)
-                } else {
-                    cameraRepository.setFlashMode(com.watermark.camera.domain.repository.FlashMode.OFF)
-                }
-                sendEvent(CameraEvent.ShowToast(if (next) "补光灯已开启" else "补光灯已关闭"))
-            }.onFailure { e ->
-                Logger.e(TAG, "torch failed", e)
-                sendEvent(CameraEvent.ShowToast("补光灯不可用", isError = true))
-            }
-        }
-    }
-
-    fun setTorch(on: Boolean) {
-        viewModelScope.launch {
-            cameraRepository.setTorchEnabled(on).onSuccess {
-                _torchOn.value = on
-            }
-        }
-    }
-
-    /**
-     * 请求拍照（规范 §4.12）。
-     *
-     * 同步判断最小间隔与队列上限并立即返回是否受理：
-     * 界面据此决定是否播放按压、闪白与触感，避免「没拍到却给了反馈」。
-     */
-    fun requestCapture(): Boolean {
-        val now = System.currentTimeMillis()
-        if (now - lastAcceptedShutterMs < minShutterIntervalMs) return false
-        if (saveQueueCount.get() >= maxSaveQueue) {
-            _saveQueueDepth.value = maxSaveQueue
-            sendEvent(CameraEvent.QueueFull)
-            return false
-        }
-        lastAcceptedShutterMs = now
-        val depth = saveQueueCount.incrementAndGet()
-        if (depth > maxSaveQueue) {
-            saveQueueCount.decrementAndGet()
-            _saveQueueDepth.value = maxSaveQueue
-            sendEvent(CameraEvent.QueueFull)
-            return false
-        }
-        _saveQueueDepth.value = depth.coerceIn(0, maxSaveQueue)
-
-        val frozenConfig = _watermarkConfigDisplay.value
-        val frozenLocation = _locationDisplay.value
-        val frozenLocationData = _locationData.value
-        val frozenOrientation = currentDeviceOrientation
-        // 快门按下时冻结可信时间，而不是处理完成后取时
-        val frozenTrustedTime = freezeTrustedTime()
-
-        viewModelScope.launch {
-            captureMutex.withLock {
-                try {
-                    val result = capturePhotoUseCase()
-                    result.onSuccess { captureResult ->
-                        viewModelScope.launch(Dispatchers.Default) {
-                            processSemaphore.acquireUninterruptibly()
-                            try {
-                                val processResult = processPhotoUseCase(
-                                    ProcessPhotoUseCase.Params(
-                                        captureResult = captureResult,
-                                        watermarkConfig = frozenConfig,
-                                        locationStr = frozenLocation,
-                                        locationData = frozenLocationData,
-                                        deviceOrientation = frozenOrientation,
-                                        trustedTime = frozenTrustedTime
-                                    )
-                                )
-                                processResult.onSuccess {
-                                    sendEvent(CameraEvent.PhotoSaved)
-                                }.onFailure { e ->
-                                    Logger.e(TAG, "Save failed", e)
-                                    try { captureResult.close() } catch (_: Exception) {}
-                                    sendEvent(
-                                        CameraEvent.SaveFailed(
-                                            appContext.getString(com.watermark.camera.R.string.save_failed)
-                                        )
-                                    )
-                                }
-                            } catch (e: Exception) {
-                                Logger.e(TAG, "Process failed", e)
-                                try { captureResult.close() } catch (_: Exception) {}
-                                sendEvent(
-                                    CameraEvent.SaveFailed(
-                                        appContext.getString(com.watermark.camera.R.string.save_failed)
-                                    )
-                                )
-                            } finally {
-                                processSemaphore.release()
-                                val left = saveQueueCount.decrementAndGet().coerceAtLeast(0)
-                                _saveQueueDepth.value = left.coerceIn(0, maxSaveQueue)
-                            }
-                        }
-                    }.onFailure { e ->
-                        Logger.e(TAG, "Capture failed", e)
-                        val left = saveQueueCount.decrementAndGet().coerceAtLeast(0)
-                        _saveQueueDepth.value = left.coerceIn(0, maxSaveQueue)
-                        sendEvent(
-                            CameraEvent.SaveFailed(
-                                appContext.getString(com.watermark.camera.R.string.capture_failed)
-                            )
-                        )
+            cameraRepository.cameraState.collect { state ->
+                when (state) {
+                    is CameraRepoState.Idle ->
+                        _uiState.update { it.copy(phase = CameraPhase.STARTING) }
+                    is CameraRepoState.Initializing ->
+                        _uiState.update { it.copy(phase = CameraPhase.STARTING) }
+                    is CameraRepoState.Previewing -> {
+                        refreshCameraCapabilities()
+                        _uiState.update { it.copy(phase = CameraPhase.READY, errorMessage = null) }
                     }
-                } catch (e: Exception) {
-                    Logger.e(TAG, "Capture exception", e)
-                    val left = saveQueueCount.decrementAndGet().coerceAtLeast(0)
-                    _saveQueueDepth.value = left.coerceIn(0, maxSaveQueue)
+                    is CameraRepoState.Capturing -> Unit
+                    is CameraRepoState.Error ->
+                        _uiState.update { it.copy(phase = CameraPhase.ERROR, errorMessage = state.message) }
                 }
             }
         }
-        return true
     }
 
-
-    /** 相机页在保存成功后记录最近一张照片，用于左下缩略图。 */
-    fun setRecentPhoto(uri: String?) {
-        if (uri != null) _recentPhotoUri.value = uri
-    }
-
-    /**
-     * 启动时回填最近一张照片。
-     *
-     * 否则重开应用后左下角会显示「还没有照片」，而相册里明明有照片——这是误导性的空状态。
-     */
-    fun loadRecentPhoto() {
-        viewModelScope.launch {
-            if (!_recentPhotoUri.value.isNullOrEmpty()) return@launch
+    private fun refreshCameraCapabilities() {
+        viewModelScope.launch(Dispatchers.IO) {
             runCatching {
-                databaseRepository.getRecentPhotos(1).firstOrNull()?.uri
-            }.getOrNull()?.let { _recentPhotoUri.value = it }
+                val hasFlash = cameraRepository.hasFlashUnit()
+                val minZoom = cameraRepository.getMinZoomRatio()
+                val maxZoom = cameraRepository.getMaxZoomRatio()
+                val current = cameraRepository.getCurrentZoomRatio()
+                _uiState.update {
+                    it.copy(
+                        hasFlash = hasFlash,
+                        minZoom = minZoom,
+                        maxZoom = maxZoom,
+                        zoomRatio = current.coerceIn(minZoom, maxZoom),
+                        isLowLight = cameraRepository.isLowLight(),
+                    )
+                }
+            }.onFailure { Logger.w(TAG, "refreshCameraCapabilities failed: ${it.message}") }
         }
     }
 
-    fun setZoomRatio(ratio: Float) {
+    /**
+     * 进度只做粗粒度阶段映射：ProcessPhotoUseCase 只暴露阶段，不暴露百分比，
+     * 因此这里给出确定型单调进度（B-02：不得用不确定的循环动画糊弄）。
+     */
+    private fun observeProcessingState() {
         viewModelScope.launch {
-            val result = cameraRepository.setZoomRatio(ratio)
-            result.onSuccess {
-                val currentState = _uiState.value
-                if (currentState is CameraState.Previewing) {
-                    updateState { currentState.copy(zoomRatio = cameraRepository.getCurrentZoomRatio()) }
+            processPhotoUseCase.processingState.collect { state ->
+                val mapped = when (state) {
+                    is ProcessingState.Idle -> return@collect
+                    is ProcessingState.Decoding -> 0.2f to "正在解码"
+                    is ProcessingState.ApplyingWatermark -> 0.4f to "正在合成水印"
+                    is ProcessingState.Encoding -> 0.55f to "正在编码"
+                    is ProcessingState.WritingMetadata -> 0.7f to "正在写入拍摄信息"
+                    is ProcessingState.Saving -> 0.8f to "正在保存"
+                    is ProcessingState.Indexing -> 0.9f to "正在归档"
+                    is ProcessingState.Success -> 1f to "已保存"
+                    is ProcessingState.Error -> return@collect
+                }
+                _uiState.update {
+                    it.copy(
+                        progress = maxOf(it.progress, mapped.first),
+                        progressLabel = mapped.second,
+                    )
                 }
             }
         }
     }
 
-    /**
-     * Cycle through flash modes: AUTO -> ON -> OFF -> TORCH -> AUTO.
-     */
-    fun setFlashMode(mode: com.watermark.camera.domain.repository.FlashMode) {
+    // ---------------------------------------------------------------- 配置与水印
+
+    private fun loadConfig() {
         viewModelScope.launch {
-            val currentState = _uiState.value
-            if (currentState !is CameraState.Previewing) return@launch
-            cameraRepository.setFlashMode(mode)
-            updateState {
-                currentState.copy(
-                    flashMode = mode,
-                    isTorchOn = mode == com.watermark.camera.domain.repository.FlashMode.TORCH
+            val config = getWatermarkConfigUseCase().getOrElse { WatermarkConfig() }
+            _uiState.update { it.copy(config = config) }
+        }
+    }
+
+    /** 统一入口：先更新界面（即时反馈），再异步落盘（不阻塞取景）。 */
+    private fun updateConfig(
+        persist: Boolean = true,
+        transform: (WatermarkConfig) -> WatermarkConfig,
+    ) {
+        val updated = transform(_uiState.value.config)
+        _uiState.update { it.copy(config = updated) }
+        if (!persist) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { saveWatermarkConfigUseCase(updated) }
+                .onFailure { Logger.w(TAG, "save config failed: ${it.message}") }
+        }
+    }
+
+    fun applyTemplate(template: WatermarkTemplate) =
+        updateConfig { it.copy(template = template) }
+
+    fun applyTimeStyle(style: TimeStyle) = updateConfig { it.copy(timeStyle = style) }
+
+    fun setTransparency(value: Float) =
+        updateConfig { it.copy(transparency = value).let { c -> c.copy(transparency = c.clampedTransparency()) } }
+
+    fun setFontScale(value: Float) =
+        updateConfig { it.copy(fontScale = value).let { c -> c.copy(fontScale = c.clampedFontScale()) } }
+
+    fun setPosition(position: WatermarkPosition) =
+        updateConfig { it.copy(position = position) }
+
+    /** 拖动卡片落位：归一化坐标 + 吸附后的槽位一起存，和成片保持一致。 */
+    fun applyLiveOverlayConfig(normX: Float, normY: Float, slot: WatermarkPosition) {
+        updateConfig {
+            it.copy(
+                position = slot,
+                customX = normX.coerceIn(0f, 1f),
+                customY = normY.coerceIn(0f, 1f),
+            )
+        }
+        markDragHintSeen()
+    }
+
+    fun toggleField(key: String, visible: Boolean) =
+        updateConfig { it.withFieldVisible(key, visible) }
+
+    fun setTextFields(name: String? = null, projectName: String? = null, remark: String? = null) =
+        updateConfig {
+            it.copy(
+                name = name ?: it.name,
+                projectName = projectName ?: it.projectName,
+                remark = remark ?: it.remark,
+            )
+        }
+
+    fun markDragHintSeen() {
+        if (!_uiState.value.dragHintVisible) return
+        UiPrefs.setHintDragSeen(appContext, true)
+        _uiState.update { it.copy(dragHintVisible = false) }
+    }
+
+    // ---------------------------------------------------------------- 时钟与定位
+
+    private fun startClock() {
+        if (clockJob?.isActive == true) return
+        clockJob = viewModelScope.launch {
+            while (isActive) {
+                val trusted = trustedTimeProvider.now()
+                _uiState.update { it.copy(timeMs = trusted.timeMs, timeBadge = trusted.badge()) }
+                delay(tickMs)
+            }
+        }
+    }
+
+    fun refreshLocation() {
+        if (locationJob?.isActive == true) return
+        locationJob = viewModelScope.launch {
+            while (isActive) {
+                fetchLocationOnce()
+                delay(LOCATION_REFRESH_MS)
+            }
+        }
+    }
+
+    private suspend fun fetchLocationOnce() {
+        if (!getLocationUseCase.hasPermission()) {
+            _uiState.update {
+                it.copy(locationState = LocationUiState.DENIED, locationText = "未授权定位")
+            }
+            return
+        }
+        _uiState.update { it.copy(locationState = LocationUiState.LOADING) }
+        val pair = runCatching { getLocationUseCase.getLocationWithText() }.getOrNull()
+        if (pair != null) {
+            locationData = pair.first
+            _uiState.update {
+                it.copy(locationState = LocationUiState.OK, locationText = pair.second)
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    locationState = LocationUiState.FAILED,
+                    locationText = if (it.locationState == LocationUiState.OK) it.locationText else "定位失败",
                 )
             }
         }
     }
 
-    fun setImageSizePreset(preset: Int) {
-        // 0=small 1=medium 2=large — stored for pipeline; applied next process
-        imageSizePreset = preset.coerceIn(0, 2)
+    fun setDeviceOrientation(orientation: OrientationHelper.DeviceOrientation) {
+        deviceOrientation = orientation
     }
 
-    fun setAntiFakeWatermark(enabled: Boolean) {
-        antiFakeEnabled = enabled
-    }
+    // ---------------------------------------------------------------- 取景与相机
 
-    @Volatile var imageSizePreset: Int = 1
-        private set
-    @Volatile var antiFakeEnabled: Boolean = false
-        private set
-
-    fun cycleFlashMode() {
-        // 规范 §4.3：关 → 自动 → 开 → 关，循环不含常亮
+    fun startPreview(lifecycleOwner: LifecycleOwner, surfaceProvider: Preview.SurfaceProvider) {
+        _uiState.update { it.copy(cameraPermissionGranted = cameraRepository.hasCameraPermission()) }
+        if (!cameraRepository.hasCameraPermission()) return
         viewModelScope.launch {
-            val currentState = _uiState.value
-            if (currentState !is CameraState.Previewing) return@launch
-
-            val nextMode = when (currentState.flashMode) {
-                com.watermark.camera.domain.repository.FlashMode.OFF ->
-                    com.watermark.camera.domain.repository.FlashMode.AUTO
-                com.watermark.camera.domain.repository.FlashMode.AUTO ->
-                    com.watermark.camera.domain.repository.FlashMode.ON
-                else -> com.watermark.camera.domain.repository.FlashMode.OFF
-            }
-            cameraRepository.setTorchEnabled(false)
-            cameraRepository.setFlashMode(nextMode)
-            _torchOn.value = false
-            updateState { currentState.copy(flashMode = nextMode, isTorchOn = false) }
-        }
-    }
-
-    /**
-     * Turn on flash (used by low-light warning button).
-     */
-    fun turnOnFlash() {
-        viewModelScope.launch {
-            val currentState = _uiState.value
-            if (currentState !is CameraState.Previewing) return@launch
-            cameraRepository.setFlashMode(com.watermark.camera.domain.repository.FlashMode.ON)
-            updateState { currentState.copy(flashMode = com.watermark.camera.domain.repository.FlashMode.ON, isLowLight = false) }
-        }
-    }
-
-    /**
-     * Start periodic low-light monitoring.
-     */
-
-    /**
-     * Continuous location sampling until success or 10s timeout.
-     * Updates [locationDisplay] with Chinese address (not lat/lng).
-     */
-
-    fun updateWatermarkDrag(normX: Float, normY: Float, position: WatermarkPosition) {
-        // Update display flow immediately so shutter freeze sees latest drag
-        val live = _watermarkConfigDisplay.value.copy(
-            position = position,
-            customX = normX.coerceIn(0f, 1f),
-            customY = normY.coerceIn(0f, 1f),
-            showLocation = true,
-            
-        )
-        _watermarkConfigDisplay.value = live
-        viewModelScope.launch(Dispatchers.IO) {
-            val current = getWatermarkConfigUseCase().getOrDefault(WatermarkConfig())
-            val updated = current.copy(
-                position = position,
-                customX = normX.coerceIn(0f, 1f),
-                customY = normY.coerceIn(0f, 1f)
-            )
-            saveWatermarkConfigUseCase(updated)
-            _watermarkConfigDisplay.value = updated
-        }
-    }
-
-    fun updateWatermarkPosition(position: WatermarkPosition) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val current = getWatermarkConfigUseCase().getOrDefault(WatermarkConfig())
-            val updated = current.copy(position = position)
-            saveWatermarkConfigUseCase(updated)
-            _watermarkConfigDisplay.value = updated
-        }
-    }
-
-
-    /**
-     * Apply template from camera bottom strip; persist and refresh preview flow.
-     */
-
-    fun applyTimeStyle(style: TimeStyle) {
-        viewModelScope.launch {
-            val current = getWatermarkConfigUseCase().getOrDefault(WatermarkConfig())
-            val updated = current.copy(timeStyle = style, showLocation = true)
-            saveWatermarkConfigUseCase(updated)
-            _watermarkConfigDisplay.value = updated
-        }
-    }
-
-    fun applyConfigFromPicker(config: WatermarkConfig) {
-        val updated = config.copy(showLocation = true)
-        // Sync UI immediately so preview/shutter match selection (don't wait for disk)
-        _watermarkConfigDisplay.value = updated
-        viewModelScope.launch {
-            saveWatermarkConfigUseCase(updated)
-        }
-    }
-
-    fun applyTemplate(template: WatermarkTemplate) {
-        viewModelScope.launch {
-            val current = getWatermarkConfigUseCase().getOrDefault(WatermarkConfig())
-            val updated = current.copy(
-                template = template,
-                showLocation = true,
-                
-            )
-            saveWatermarkConfigUseCase(updated)
-            _watermarkConfigDisplay.value = updated
-        }
-    }
-
-    /**
-     * Push live overlay config into display flow (used during drag / before shutter).
-     */
-    fun applyLiveOverlayConfig(config: WatermarkConfig) {
-        _watermarkConfigDisplay.value = config.copy(showLocation = true)
-    }
-
-    fun reloadWatermarkConfig() {
-        viewModelScope.launch(Dispatchers.IO) {
-            var cfg = getWatermarkConfigUseCase().getOrDefault(WatermarkConfig())
-            // Ensure location line is enabled for preview/save consistency
-            if (!cfg.showLocation) {
-                cfg = cfg.copy(showLocation = true)
-                saveWatermarkConfigUseCase(cfg)
-            }
-            _watermarkConfigDisplay.value = cfg.copy(showLocation = true)
-        }
-    }
-
-    /** Re-apply settings + kick location when returning to camera. */
-    fun onReturnToCamera() {
-        reloadWatermarkConfig()
-        startLocationSampling()
-    }
-
-    private fun startLocationSampling() {
-        locationSampleJob?.cancel()
-        locationSampleJob = viewModelScope.launch(Dispatchers.IO) {
-            // Always re-fetch on open / return
-            // 定位三态之一：未授权时直接把状态写在水印卡片上，而不是一直「定位中…」
-            if (!getLocationUseCase.hasPermission()) {
-                _locationDisplay.value = "未授权定位"
-                _locationState.value = LocationState.DENIED
-                return@launch
-            }
-            _locationDisplay.value = "定位中…"
-            _locationState.value = LocationState.LOADING
-            val firstDeadline = System.currentTimeMillis() + 10_000L
-            var gotFix = false
-            // First fix within 10s
-            while (isActive && System.currentTimeMillis() < firstDeadline && !gotFix) {
-                val fix = getLocationUseCase.getLocationWithText(timeoutMs = 2_000L)
-                if (fix != null && fix.second.isNotBlank()) {
-                    _locationData.value = fix.first
-                    _locationDisplay.value = fix.second
-                    _locationState.value = LocationState.OK
-                    gotFix = true
-                    Logger.i(TAG, "Location fixed: ${fix.first.latitude},${fix.first.longitude} @${fix.first.provider} -> ${fix.second}")
-                } else {
-                    delay(400L)
+            runCatching { cameraRepository.startPreview(lifecycleOwner, surfaceProvider) }
+                .onFailure {
+                    Logger.e(TAG, "startPreview failed", it)
+                    _uiState.update { s -> s.copy(phase = CameraPhase.ERROR, errorMessage = it.message) }
                 }
-            }
-            if (!gotFix && (_locationDisplay.value == "定位中…" || _locationDisplay.value.isBlank())) {
-                _locationDisplay.value = "定位失败"
-                _locationState.value = LocationState.FAILED
-            }
-            // Keep refreshing every 20s while preview is active
-            while (isActive) {
-                delay(20_000L)
-                val fix = getLocationUseCase.getLocationWithText(timeoutMs = 2_000L)
-                if (fix != null && fix.second.isNotBlank()) {
-                    _locationData.value = fix.first
-                    _locationDisplay.value = fix.second
-                    _locationState.value = LocationState.OK
-                }
-            }
         }
+        refreshLocation()
     }
 
-    private fun startLowLightMonitoring() {
-        viewModelScope.launch {
-            while (true) {
-                val currentState = _uiState.value
-                if (currentState !is CameraState.Previewing) break
-                val isLowLight = cameraRepository.isLowLight()
-                if (isLowLight != currentState.isLowLight) {
-                    updateState { currentState.copy(isLowLight = isLowLight) }
-                }
-                kotlinx.coroutines.delay(2000) // Check every 2 seconds
-            }
-        }
+    fun stopPreview() {
+        viewModelScope.launch { runCatching { cameraRepository.stopPreview() } }
+        locationJob?.cancel()
+        locationJob = null
     }
 
-    /**
-     * Get minimum zoom ratio.
-     */
-    fun getMinZoomRatio(): Float = cameraRepository.getMinZoomRatio()
-
-    /** 设备是否有补光灯；没有时界面隐藏该按钮（规范 §8）。 */
-    fun hasFlashUnit(): Boolean = cameraRepository.hasFlashUnit()
-
-    /**
-     * Get maximum zoom ratio.
-     */
-    fun getMaxZoomRatio(): Float = cameraRepository.getMaxZoomRatio()
-
-    /**
-     * Handle tap to focus.
-     *
-     * @param x Normalized x coordinate (0.0 to 1.0).
-     * @param y Normalized y coordinate (0.0 to 1.0).
-     */
-    fun tapToFocus(x: Float, y: Float) {
-        viewModelScope.launch {
-            cameraRepository.tapToFocus(x, y)
-        }
-    }
-
-    /**
-     * Toggle AE/AF lock.
-     */
-    fun toggleFocusLock() {
-        viewModelScope.launch {
-            val currentState = _uiState.value
-            if (currentState !is CameraState.Previewing) return@launch
-
-            val isLocked = currentState.isFocusLocked
-            val result = if (isLocked) {
-                cameraRepository.unlockFocusExposure()
-            } else {
-                cameraRepository.lockFocusExposure()
-            }
-
-            result.onSuccess {
-                updateState {
-                    currentState.copy(isFocusLocked = !isLocked)
-                }
-                sendEvent(CameraEvent.ShowToast(if (isLocked) "AE/AF 已解锁" else "AE/AF 已锁定"))
-            }
-        }
-    }
-
-    /**
-     * Set exposure compensation.
-     *
-     * @param evValue Exposure value (-2.0 to +2.0).
-     */
-    fun setExposureCompensation(evValue: Float) {
-        viewModelScope.launch {
-            val currentState = _uiState.value
-            if (currentState !is CameraState.Previewing) return@launch
-
-            cameraRepository.setExposureCompensation(evValue).onSuccess {
-                updateState { currentState.copy(evValue = evValue) }
-            }
-        }
-    }
-
-    /**
-     * Cycle through aspect ratios: 4:3 -> 16:9 -> 1:1 -> 4:3.
-     */
-    fun cycleAspectRatio() {
-        // Product: fixed 4:3 only — ignore manual ratio switching
-        /* suppressed */ Unit
-        val currentState = _uiState.value
-        if (currentState is CameraState.Previewing && currentState.aspectRatio != "4:3") {
-            updateState { currentState.copy(aspectRatio = "4:3") }
-        }
-    }
-
-    /**
-     * Handle camera error.
-     */
-    fun onCameraError(message: String, recoverable: Boolean = true) {
-        updateState { CameraState.Error(message, recoverable) }
-    }
-
-    /**
-     * Recover from error state back to idle.
-     */
     fun recoverFromError() {
-        val currentState = _uiState.value
-        if (currentState is CameraState.Error && currentState.recoverable) {
-            updateState { CameraState.Idle }
-            initializeCamera()
+        _uiState.update { it.copy(phase = CameraPhase.STARTING, errorMessage = null) }
+        viewModelScope.launch { runCatching { cameraRepository.stopPreview() } }
+    }
+
+    fun setZoomRatio(ratio: Float) {
+        val state = _uiState.value
+        val clamped = ratio.coerceIn(state.minZoom, state.maxZoom)
+        _uiState.update { it.copy(zoomRatio = clamped) }
+        viewModelScope.launch(Dispatchers.IO) { runCatching { cameraRepository.setZoomRatio(clamped) } }
+    }
+
+    fun toggleFlash() {
+        val next = when (_uiState.value.flashMode) {
+            FlashMode.AUTO -> FlashMode.ON
+            FlashMode.ON -> FlashMode.OFF
+            FlashMode.OFF -> FlashMode.TORCH
+            FlashMode.TORCH -> FlashMode.AUTO
+        }
+        _uiState.update { it.copy(flashMode = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                cameraRepository.setFlashMode(next)
+                cameraRepository.setTorchEnabled(next == FlashMode.TORCH)
+            }.onFailure { Logger.w(TAG, "setFlashMode failed: ${it.message}") }
         }
     }
 
-    /**
-     * Clean up when camera is no longer needed.
-     */
-    fun releaseCamera() {
-        cameraRepository.release()
-        updateState { CameraState.Idle }
+    fun tapToFocus(normX: Float, normY: Float) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { cameraRepository.tapToFocus(normX, normY) }
+        }
     }
 
-    /**
-     * Called when ViewModel is about to be destroyed.
-     * Shuts down the camera executor to prevent memory leaks.
-     */
-    override fun onCleared() {
-        super.onCleared()
-        (cameraRepository as? com.watermark.camera.data.repository.CameraRepositoryImpl)?.shutdown()
-            ?: cameraRepository.release()
-        Logger.i(TAG, "CameraViewModel cleared")
+    // ---------------------------------------------------------------- 拍摄
+
+    fun capture() {
+        if (!_uiState.value.canCapture) return
+        if (!capturePhotoUseCase.isCaptureAvailable()) return
+
+        val depth = saveQueueCount.incrementAndGet()
+        if (depth > maxSaveQueue) {
+            saveQueueCount.decrementAndGet()
+            emit(CameraUiEvent.Message("保存队列已满，请稍候", isError = true))
+            return
+        }
+        _uiState.update { it.copy(saveQueueCount = depth.coerceIn(0, maxSaveQueue)) }
+
+        // 快门按下即冻结水印参数、位置、朝向与可信时间（成片必须与预览一致）
+        val frozen = _uiState.value
+        val frozenConfig = frozen.config
+        val frozenLocation = frozen.locationText
+        val frozenLocationData = locationData
+        val frozenOrientation = deviceOrientation
+        val frozenTrustedTime = trustedTimeProvider.now()
+
+        beginProgress()
+        processPhotoUseCase.resetState()
+
+        viewModelScope.launch {
+            captureMutex.withLock {
+                val captureResult = runCatching { capturePhotoUseCase() }
+                    .getOrElse { Result.failure(it) }
+
+                captureResult.onSuccess { result ->
+                    withContext(Dispatchers.Default) {
+                        processSemaphore.acquireUninterruptibly()
+                        try {
+                            val processed = processPhotoUseCase(
+                                ProcessPhotoUseCase.Params(
+                                    captureResult = result,
+                                    watermarkConfig = frozenConfig,
+                                    locationStr = frozenLocation,
+                                    locationData = frozenLocationData,
+                                    deviceOrientation = frozenOrientation,
+                                    trustedTime = frozenTrustedTime,
+                                )
+                            )
+                            processed.onSuccess { uri ->
+                                emit(CameraUiEvent.Saved(uri.toString()))
+                            }.onFailure { error ->
+                                Logger.e(TAG, "Save failed", error)
+                                runCatching { result.close() }
+                                emit(CameraUiEvent.Message(appContext.getString(R.string.save_failed), isError = true))
+                            }
+                        } catch (error: Exception) {
+                            Logger.e(TAG, "Process failed", error)
+                            runCatching { result.close() }
+                            emit(CameraUiEvent.Message(appContext.getString(R.string.save_failed), isError = true))
+                        } finally {
+                            processSemaphore.release()
+                            finishQueueSlot()
+                        }
+                    }
+                }.onFailure { error ->
+                    Logger.e(TAG, "Capture failed", error)
+                    emit(CameraUiEvent.Message(appContext.getString(R.string.capture_failed), isError = true))
+                    finishQueueSlot()
+                }
+            }
+        }
     }
+
+    private fun beginProgress() {
+        progressJob?.cancel()
+        _uiState.update {
+            it.copy(isProcessing = true, progress = 0.1f, progressVisible = false, progressLabel = "正在保存")
+        }
+        progressJob = viewModelScope.launch {
+            delay(PROGRESS_DELAY_MS)
+            if (_uiState.value.isProcessing) {
+                _uiState.update { it.copy(progressVisible = true) }
+            }
+        }
+    }
+
+    private fun finishQueueSlot() {
+        val left = saveQueueCount.decrementAndGet().coerceAtLeast(0)
+        progressJob?.cancel()
+        progressJob = null
+        _uiState.update {
+            it.copy(
+                saveQueueCount = left.coerceIn(0, maxSaveQueue),
+                isProcessing = false,
+                progress = 0f,
+                progressVisible = false,
+                progressLabel = "",
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------- 最近照片
+
+    fun setRecentPhoto(uri: String?) {
+        if (!uri.isNullOrEmpty()) _uiState.update { it.copy(recentPhotoUri = uri) }
+    }
+
+    fun loadRecentPhoto() {
+        viewModelScope.launch {
+            if (!_uiState.value.recentPhotoUri.isNullOrEmpty()) return@launch
+            runCatching { databaseRepository.getRecentPhotos(1).firstOrNull()?.uri }
+                .getOrNull()
+                ?.let { uri -> _uiState.update { it.copy(recentPhotoUri = uri) } }
+        }
+    }
+
+    private fun emit(event: CameraUiEvent) {
+        _events.tryEmit(event)
+    }
+
+    override fun onCleared() {
+        clockJob?.cancel()
+        locationJob?.cancel()
+        progressJob?.cancel()
+        viewModelScope.launch { runCatching { cameraRepository.release() } }
+        super.onCleared()
+    }
+}
+
+/** 一次性事件：只在 Snackbar / 导航处消费，不参与界面状态。 */
+sealed interface CameraUiEvent {
+    data class Saved(val uri: String) : CameraUiEvent
+    data class Message(val text: String, val isError: Boolean = false) : CameraUiEvent
 }

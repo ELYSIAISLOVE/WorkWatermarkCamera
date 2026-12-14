@@ -1,59 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  设计令牌 · 颜色（规范 §3.2）
-  浅色为默认值，深色见 values-night/colors.xml；两套主题只换取值，不换语义。
-  规则：主色做文字或图标时只能用 primary_text；叠在实时画面上的浮层固定用 overlay_*。
+  设计令牌 · 颜色
+  Compose 界面改用 ui/design/tokens/WmColor.kt；此处保留主题窗口底色与矢量图标引用的颜色。
+  规则：主色做文字或图标时只能用 primary；叠在实时画面上的浮层固定用 overlay_*。
 -->
 <resources>
-    <!-- 背景 / 表面 -->
     <color name="bg">#F6F7F9</color>
     <color name="surface">#FFFFFF</color>
-    <color name="surface_raised">#FFFFFF</color>
-    <color name="surface_variant">#EEF0F4</color>
-    <color name="outline">#D8DCE3</color>
-
-    <!-- 文字 -->
     <color name="on_surface">#14171C</color>
-    <color name="on_surface_var">#5B6472</color>
-    <!-- on_surface 38% -->
-    <color name="on_surface_dis">#6114171C</color>
-
-    <!-- 主色 -->
     <color name="primary">#2B6AFF</color>
     <color name="on_primary">#FFFFFF</color>
-    <color name="primary_text">#1F57E0</color>
-    <color name="primary_container">#E6EEFF</color>
-
-    <!-- 状态 -->
-    <color name="success">#17803A</color>
-    <color name="warning">#9A5B00</color>
-    <color name="error">#D1313A</color>
-
-    <!-- 交互层 -->
-    <color name="scrim">#66000000</color>
-
-    <!-- 叠在实时画面上的浮层（两个主题相同） -->
-    <color name="overlay_bg">#8C000000</color>
-    <color name="overlay_on">#FFFFFF</color>
     <color name="overlay_on_50">#80FFFFFF</color>
-    <!-- 变焦楔形控件（自定义绘制，规范 R-04 要求也走令牌）：深色叠层上用，不随主题变化 -->
-    <color name="zoom_wedge_track">#44000000</color>
-    <color name="zoom_wedge_stroke">#66FFFFFF</color>
-    <color name="zoom_wedge_thumb">#FFFFFF</color>
-    <color name="zoom_wedge_fill_low">#4CAF50</color>
-    <color name="zoom_wedge_fill_mid">#8BC34A</color>
-    <color name="zoom_wedge_fill_high">#FFC107</color>
-    <color name="overlay_outline">#33FFFFFF</color>
-    <color name="focus_accent">#FFD700</color>
-
-    <!-- 水印预览卡底（模拟照片，不随主题变化） -->
-    <color name="watermark_preview_start">#9EABB8</color>
-    <color name="watermark_preview_end">#5B6570</color>
-
-    <!-- 常驻提示条 -->
-
-    <!-- 基础工具色 -->
     <color name="white">#FFFFFF</color>
-    <color name="black">#000000</color>
-    <color name="transparent">#00000000</color>
 </resources>
