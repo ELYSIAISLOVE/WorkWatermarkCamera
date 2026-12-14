@@ -44,6 +44,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.watermark.camera.R
+import com.watermark.camera.ui.common.DeleteFeedback
+import com.watermark.camera.ui.common.rememberDeleteRequest
 import com.watermark.camera.ui.common.FeedbackHost
 import com.watermark.camera.ui.common.rememberFeedbackState
 import com.watermark.camera.ui.common.rememberPhotoThumbnail
@@ -64,6 +66,7 @@ import com.watermark.camera.ui.design.tokens.WmTypography
  */
 @Composable
 fun GalleryScreen(
+    consumeDeletedUri: () -> String?,
     onBack: () -> Unit,
     onOpenViewer: (String) -> Unit,
     onSendToCollage: (List<String>) -> Unit,
@@ -71,7 +74,11 @@ fun GalleryScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val feedback = rememberFeedbackState()
+    val deletion = androidx.compose.runtime.key(state.selectedUris) { rememberDeleteRequest() }
     val gridState = rememberLazyGridState()
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        consumeDeletedUri()?.let(viewModel::onViewerDeleted)
+    }
 
     BackHandler(enabled = state.selectionMode) { viewModel.clearSelection() }
 
@@ -179,19 +186,30 @@ fun GalleryScreen(
                 count = state.selectedCount,
                 allSelected = state.allSelected,
                 onSelectAll = viewModel::selectAll,
-                onDelete = viewModel::deleteSelected,
+                onDelete = { deletion.start(state.selectedCount) },
                 onCancel = viewModel::clearSelection,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
 
-        FeedbackHost(
-            state = feedback,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .systemBarsPadding()
-                .padding(bottom = if (state.selectionMode) 88.dp else WmSpace.x4),
-        )
+        if (deletion.count > 0) {
+            DeleteFeedback(
+                request = deletion,
+                onDelete = viewModel::deleteSelected,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .systemBarsPadding()
+                    .padding(bottom = if (state.selectionMode) 88.dp else WmSpace.x4),
+            )
+        } else {
+            FeedbackHost(
+                state = feedback,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .systemBarsPadding()
+                    .padding(bottom = if (state.selectionMode) 88.dp else WmSpace.x4),
+            )
+        }
     }
 }
 

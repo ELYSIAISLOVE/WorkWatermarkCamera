@@ -34,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.watermark.camera.R
+import com.watermark.camera.ui.common.DeleteFeedback
+import com.watermark.camera.ui.common.rememberDeleteRequest
 import com.watermark.camera.ui.common.FeedbackHost
 import com.watermark.camera.ui.common.rememberFeedbackState
 import com.watermark.camera.ui.common.rememberPhotoFull
@@ -65,6 +67,7 @@ fun PhotoViewerScreen(
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsState()
     val feedback = rememberFeedbackState()
+    val deletion = rememberDeleteRequest()
     val interaction = remember { MutableInteractionSource() }
 
     LaunchedEffect(Unit) {
@@ -161,7 +164,7 @@ fun PhotoViewerScreen(
                 WmIconButton(
                     icon = painterResource(R.drawable.ic_ui_delete),
                     contentDescription = "删除",
-                    onClick = viewModel::delete,
+                    onClick = { deletion.start(1) },
                     tint = Color.White,
                 )
             }
@@ -210,13 +213,24 @@ fun PhotoViewerScreen(
             }
         }
 
-        FeedbackHost(
-            state = feedback,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .systemBarsPadding()
-                .padding(bottom = 120.dp),
-        )
+        if (deletion.count > 0) {
+            DeleteFeedback(
+                request = deletion,
+                onDelete = viewModel::delete,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .systemBarsPadding()
+                    .padding(bottom = 120.dp),
+            )
+        } else {
+            FeedbackHost(
+                state = feedback,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .systemBarsPadding()
+                    .padding(bottom = 120.dp),
+            )
+        }
     }
 }
 

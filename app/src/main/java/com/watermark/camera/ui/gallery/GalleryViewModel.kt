@@ -69,6 +69,18 @@ class GalleryViewModel @Inject constructor(
         refresh()
     }
 
+    fun onViewerDeleted(uri: String) {
+        if (_uiState.value.items.none { it.uri == uri }) return
+        loadedCount = (loadedCount - 1).coerceAtLeast(0)
+        _uiState.update { state ->
+            state.copy(
+                items = state.items.filterNot { it.uri == uri },
+                totalCount = (state.totalCount - 1).coerceAtLeast(0),
+            )
+        }
+        if (_uiState.value.hasMore) loadMore()
+    }
+
     fun refresh() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
@@ -165,19 +177,19 @@ class GalleryViewModel @Inject constructor(
         val uris = state.selectedUris.toList()
         if (uris.isEmpty()) return
         viewModelScope.launch {
-            var failed = 0
+            val removed = mutableSetOf<String>()
             withContext(Dispatchers.IO) {
                 uris.forEach { uri ->
                     val ok = runCatching {
                         storageRepository.deletePhoto(android.net.Uri.parse(uri)).isSuccess &&
                             databaseRepository.deletePhoto(uri).isSuccess
                     }.getOrDefault(false)
-                    if (!ok) failed++
+                    if (ok) removed.add(uri)
                 }
             }
-            val deleted = uris.size - failed
+            val deleted = removed.size
+            val failed = uris.size - deleted
             _uiState.update { current ->
-                val removed = uris.toSet()
                 current.copy(
                     items = current.items.filterNot { it.uri in removed },
                     selectedUris = emptySet(),

@@ -61,11 +61,6 @@ class FeedbackState internal constructor(
         }
     }
 
-    /** 可撤销操作：删除照片后 10 秒内可撤回（对应 integers.delete_undo_seconds）。 */
-    fun undoable(message: String, undoLabel: String = "撤销", onUndo: () -> Unit) {
-        show(message = message, actionLabel = undoLabel, long = true, onAction = onUndo)
-    }
-
     fun error(message: String, retryLabel: String? = null, onRetry: (() -> Unit)? = null) {
         show(message = message, actionLabel = retryLabel, long = true, onAction = onRetry)
     }

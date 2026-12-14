@@ -165,9 +165,10 @@ class PhotoViewerViewModel @Inject constructor(
         viewModelScope.launch {
             val parsed = runCatching { Uri.parse(uri) }.getOrNull()
             val ok = withContext(Dispatchers.IO) {
-                val fileDeleted = parsed?.let { runCatching { storageRepository.deletePhoto(it) }.getOrNull() }
-                val rowDeleted = runCatching { databaseRepository.deletePhoto(uri) }.getOrNull()
-                rowDeleted?.isSuccess == true && (fileDeleted == null || fileDeleted.isSuccess)
+                parsed != null && runCatching {
+                    storageRepository.deletePhoto(parsed).isSuccess &&
+                        databaseRepository.deletePhoto(uri).isSuccess
+                }.getOrDefault(false)
             }
             if (ok) {
                 _events.tryEmit(PhotoViewerUiEvent.Deleted)
