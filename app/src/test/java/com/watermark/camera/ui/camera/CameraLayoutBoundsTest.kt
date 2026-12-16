@@ -66,4 +66,27 @@ class CameraLayoutBoundsTest {
         assertEquals(96f, chrome.shutterStrip, .01f)
         assertEquals(4f / 3f, frame.width / frame.height, .0001f)
     }
+
+    @Test fun onePointFiveKAndTwoKPanelsKeepTheSameFrameRulesWhenDisplaySizeIncreases() {
+        val displays = listOf(
+            Triple(1220f, 2712f, 3.0f),
+            Triple(1440f, 3120f, 3.5f),
+        )
+        for ((pixelWidth, pixelHeight, density) in displays) for (displaySize in listOf(1f, 1.18f, 1.30f)) {
+            val short = pixelWidth / (density * displaySize)
+            val long = pixelHeight / (density * displaySize)
+            val chrome = cameraChromeBounds(short, long, false, toolsMin = 72f, shutterMin = 96f)
+            val landscapeChrome = cameraChromeBounds(long, short, true, toolsMin = 72f, shutterMin = 96f)
+            assertEquals(chrome, landscapeChrome)
+            val remaining = long - chrome.toolStrip - chrome.shutterStrip
+            val portrait = cameraFrameBounds(short, remaining, false)
+            val landscape = cameraFrameBounds(remaining, short, true)
+            assertEquals(portrait.height, landscape.width, .01f)
+            assertEquals(portrait.width, landscape.height, .01f)
+            assertEquals(4f / 3f, landscape.width / landscape.height, .0001f)
+            assertTrue(landscape.width <= remaining && landscape.height <= short)
+            assertTrue(landscapeShutterTouch(short, 88f) >= 48f)
+        }
+    }
+
 }

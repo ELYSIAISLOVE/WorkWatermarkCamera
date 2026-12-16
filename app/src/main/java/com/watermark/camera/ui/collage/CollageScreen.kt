@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -37,9 +38,9 @@ import kotlinx.coroutines.flow.collect
 @Composable
 fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel: CollageViewModel = hiltViewModel()) {
     val state by viewModel.uiState.collectAsState()
-    var replace by rememberSaveable { mutableStateOf(-1) }
+    var replace by rememberSaveable { mutableStateOf<String?>(null) }
     var showMore by rememberSaveable { mutableStateOf(false) }
-    var selectedPath by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedPath = state.selectedPath
     var tool by rememberSaveable { mutableStateOf<String?>(null) }
     val busy = state.isGenerating || state.isImporting
     val selectedIndex = state.photoPaths.indexOfFirst { it == selectedPath }
@@ -54,17 +55,15 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
         viewModel.importPhotos(it)
     }
     val replacementPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null && replace >= 0) {
-            viewModel.importPhotos(listOf(uri), replace)
-            selectedPath = null
-        }
-        replace = -1
+        val target = replace
+        if (uri != null && target != null) viewModel.importPhotos(listOf(uri), target)
+        replace = null
     }
     fun pick(index: Int = -1) {
         tool = null
         if (index < 0) picker.launch(arrayOf("image/*"))
         else {
-            replace = index
+            replace = state.photoPaths.getOrNull(index) ?: return
             replacementPicker.launch(arrayOf("image/*"))
         }
     }
@@ -74,7 +73,8 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
             onBack()
         }
     }
-    BackHandler(onBack = exit)
+    val back = { if (selectedPath != null && !state.resumePrompt && !busy) viewModel.select(null) else exit() }
+    BackHandler(onBack = back)
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) {
         if (!state.isGenerating && !state.isImporting) viewModel.flushDraft()
     }
@@ -101,16 +101,37 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
     val result = currentPreview?.getOrNull()
     val visiblePreview = if (state.photoPaths.isNotEmpty() && !state.resumePrompt) preview?.second?.getOrNull() else null
     Column(Modifier.fillMaxSize().background(WmTheme.colors.bg).systemBarsPadding().imePadding()) {
-        WmTopBar(title = "拼图 · ${state.photoPaths.size} 张", onBack = exit, actions = {
-            if (state.photoPaths.isNotEmpty() && !state.resumePrompt) TextButton(onClick = { discard = true }, enabled = !busy) { Text("丢弃草稿") }
+        val hasSelection = selectedIndex >= 0 && !state.resumePrompt
+        WmTopBar(title = if (hasSelection) "已选第 ${selectedIndex + 1} 张" else "拼图 · ${state.photoPaths.size} 张", onBack = back, actions = {
+            if (hasSelection) {
+                TextButton(onClick = { pick(selectedIndex) }, enabled = !busy) {
+                    Text("替换", color = if (busy) WmTheme.colors.onSurfaceVariant else WmTheme.colors.primary)
+                }
+                TextButton(onClick = { selectedPath?.let(viewModel::rotate) },
+                    enabled = !busy && result?.missing?.contains(selectedIndex) == false) { Text("旋转 90°") }
+            } else if (state.photoPaths.isNotEmpty() && !state.resumePrompt) {
+                TextButton(onClick = { discard = true }, enabled = !busy) { Text("丢弃草稿") }
+            }
         })
         Box(Modifier.fillMaxWidth().weight(1f)) {
             if (visiblePreview != null) {
                 val displayedPaths = if (result != null) state.photoPaths else emptyList()
                 CollageWorkspace(visiblePreview, displayedPaths, selectedPath, !busy && result != null,
-                    onSelect = { selectedPath = it }, onMove = viewModel::movePhoto,
+                    onSelect = viewModel::select, onMove = viewModel::movePhoto,
                     modifier = Modifier.fillMaxSize())
-                if (result == null) CircularProgressIndicator(Modifier.align(Alignment.TopEnd).padding(8.dp).size(22.dp))
+                if (currentPreview?.isFailure == true) {
+                    Column(
+                        Modifier.align(Alignment.TopCenter).padding(8.dp)
+                            .background(WmTheme.colors.surface, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text("预览更新失败，显示的是上一次效果。", color = WmTheme.colors.error)
+                        TextButton(onClick = { previewEpoch++ }, enabled = !busy) { Text("重试预览") }
+                    }
+                } else if (result == null) {
+                    CircularProgressIndicator(Modifier.align(Alignment.TopEnd).padding(8.dp).size(22.dp))
+                }
             } else if (!state.resumePrompt) {
                 Column(Modifier.align(Alignment.Center).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -119,7 +140,10 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
                             Text("选至少 2 张照片开始拼图")
                             TextButton(onClick = { pick() }, enabled = !busy) { Text("从手机相册选照片") }
                         }
-                        currentPreview?.isFailure == true -> Text("照片无法预览，请尝试替换", color = WmTheme.colors.error)
+                        currentPreview?.isFailure == true -> {
+                            Text("照片无法预览，请尝试替换。", color = WmTheme.colors.error)
+                            TextButton(onClick = { previewEpoch++ }, enabled = !busy) { Text("重试预览") }
+                        }
                         else -> CircularProgressIndicator(Modifier.size(28.dp))
                     }
                 }
@@ -127,10 +151,10 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
         }
         if (!state.resumePrompt && state.photoPaths.isNotEmpty()) {
             val hint = when {
-                result?.missing?.isNotEmpty() == true -> "有照片缺失，点「照片」替换"
-                selectedIndex >= 0 -> "已选第 ${selectedIndex + 1} 张 · 长按照片拖动"
+                result?.missing?.isNotEmpty() == true -> "有照片缺失，可长按后替换"
+                selectedIndex >= 0 -> "已选第 ${selectedIndex + 1} 张 · 长按后拖动可排序"
                 state.photoPaths.size == 1 -> "再添加一张即可保存"
-                else -> "长按照片拖动排序 · 点按选中"
+                else -> "长按松手选中 · 长按后拖动排序"
             }
             Text(hint, style = WmTypography.bodySmall, maxLines = 1,
                 modifier = Modifier.padding(start = 12.dp, top = 4.dp))
@@ -171,13 +195,16 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
                                 TextButton(onClick = { viewModel.move(index, 1) }, enabled = index < state.photoPaths.lastIndex && !busy) { Text("后移") }
                                 TextButton(onClick = { viewModel.rotate(path); tool = null }, enabled = !busy && !missing) { Text("旋转 90°") }
                                 TextButton(onClick = { pick(index) }, enabled = !busy) { Text("替换") }
-                                TextButton(onClick = { viewModel.remove(index); selectedPath = null; tool = null }, enabled = !busy) { Text("移除") }
+                                TextButton(onClick = { viewModel.remove(index); viewModel.select(null); tool = null }, enabled = !busy) { Text("移除") }
                             }
                         }
                     }
-                    if (selectedIndex >= 0) TextButton(onClick = { selectedPath = null }) { Text("显示全部照片") }
+                    if (selectedIndex >= 0) TextButton(onClick = { viewModel.select(null) }) { Text("显示全部照片") }
                 } else {
                     Text("照片版式", style = WmTypography.bodyMedium)
+                    if (state.template == CollageTemplate.Grid9) {
+                        Text("每行 3 张，最多 27 张；保留整张照片。", style = WmTypography.bodySmall)
+                    }
                     FlowRow {
                         CollageTemplate.ALL.forEach { layout ->
                             TextButton(onClick = { viewModel.setTemplate(layout) }, enabled = !busy && layout.fitsPhotoCount(state.photoPaths.size)) {

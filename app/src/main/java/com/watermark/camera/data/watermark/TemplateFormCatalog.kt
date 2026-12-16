@@ -69,6 +69,14 @@ object TemplateFormCatalog {
                 EditableField("remark", "备注", "请输入备注（可选）", required = false)
             )
         )
+        else -> Spec(
+            template.displayName, "",
+            listOf(
+                EditableField("wm_name", "水印标题", "填写工作标题（可选）", required = false),
+                EditableField("content", "工作内容", "填写工作内容（可选）", required = false),
+                EditableField("remark", "备注", "填写备注（可选）", required = false),
+            )
+        )
     }
 
     fun storageKey(template: WatermarkTemplate, fieldKey: String): String =

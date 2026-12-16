@@ -7,16 +7,16 @@ import org.junit.Test
 class WatermarkConfigTest {
 
     @Test
-    fun proposalMenuKeepsAllThreeStylesInDesignOrder() {
+    fun selectedMenuKeepsArtboardOrder() {
         assertEquals(
             listOf(
-                WatermarkTemplate.PROPERTY_INSPECTION,
-                WatermarkTemplate.DUTY,
-                WatermarkTemplate.ENGINEERING,
+                WatermarkTemplate.A2_GRADIENT,
+                WatermarkTemplate.A3_PAPER,
+                WatermarkTemplate.A4_DOCUMENT,
             ),
             WatermarkTemplate.menuEntries().take(3),
         )
-        assertEquals(listOf("日常", "现场", "轻量"), WatermarkTemplate.menuEntries().take(3).map { it.displayName })
+        assertEquals(listOf("蓝绿渐变", "纸质工单", "蓝边标签"), WatermarkTemplate.menuEntries().take(3).map { it.displayName })
     }
 
     @Test

@@ -22,10 +22,7 @@ import javax.inject.Inject
 class CapturePhotoUseCase @Inject constructor(
     private val cameraRepository: CameraRepository,
     @com.watermark.camera.di.IoDispatcher dispatcher: CoroutineDispatcher
-) : UseCase<Unit, CaptureResult>(dispatcher) {
-    /** Convenience: capture without explicit Unit param. */
-    suspend operator fun invoke(): kotlin.Result<CaptureResult> = invoke(Unit)
-
+) : UseCase<Int, CaptureResult>(dispatcher) {
 
     companion object {
         private const val TAG = "CapturePhotoUC"
@@ -44,7 +41,7 @@ class CapturePhotoUseCase @Inject constructor(
     @Volatile
     private var lastCaptureTime = 0L
 
-    override suspend fun execute(params: Unit): kotlin.Result<CaptureResult> {
+    override suspend fun execute(params: Int): kotlin.Result<CaptureResult> {
         return captureMutex.withLock {
             // Check cooldown
             val now = System.currentTimeMillis()
@@ -60,7 +57,7 @@ class CapturePhotoUseCase @Inject constructor(
 
             // Execute capture with timeout
             val captureResult = withTimeoutOrNull(CAPTURE_TIMEOUT_MS) {
-                cameraRepository.capturePhoto()
+                cameraRepository.capturePhoto(targetRotation = params)
             }
 
             if (captureResult == null) {

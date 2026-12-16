@@ -133,7 +133,8 @@ internal fun CameraZoomDial(
                     .semantics { contentDescription = "变焦 $label，长按拖动精细调节" },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(label, style = WmTypography.labelMedium, color = if (isActive) DialAccent else Color.White)
+                Text(label, modifier = Modifier.cameraLabelTurn(), style = WmTypography.labelMedium,
+                    color = if (isActive) DialAccent else Color.White)
             }
         }
         if (vertical) Column(pill) { visible.asReversed().forEach { chip(it) } }
@@ -182,6 +183,7 @@ private fun ZoomArcFace(
     vertical: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val labelAngle = LocalCameraLabelAngle.current
     val captionPaint = remember {
         android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = android.graphics.Color.WHITE
@@ -224,7 +226,12 @@ private fun ZoomArcFace(
             val mark = radial(angle, outer - 25.dp.toPx())
             captionPaint.textSize = 10.dp.toPx()
             drawIntoCanvas {
-                it.nativeCanvas.drawText(displayRatio(stop), mark.x, mark.y - (captionPaint.ascent() + captionPaint.descent()) / 2, captionPaint)
+                val canvas = it.nativeCanvas
+                val checkpoint = canvas.save()
+                canvas.rotate(labelAngle(), mark.x, mark.y)
+                canvas.drawText(displayRatio(stop), mark.x,
+                    mark.y - (captionPaint.ascent() + captionPaint.descent()) / 2, captionPaint)
+                canvas.restoreToCount(checkpoint)
             }
         }
         // Fixed index mark. The numeric label is the actual ratio at this index.
@@ -239,7 +246,7 @@ private fun DialValue(label: String, modifier: Modifier, onClose: () -> Unit) {
             .semantics { contentDescription = "$label，收起精细变焦" },
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, style = WmTypography.labelMedium, color = DialAccent)
+        Text(label, modifier = Modifier.cameraLabelTurn(), style = WmTypography.labelMedium, color = DialAccent)
     }
 }
 

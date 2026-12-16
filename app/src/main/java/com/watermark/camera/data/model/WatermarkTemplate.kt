@@ -61,7 +61,17 @@ enum class WatermarkTemplate(
         headerColor = 0xFF7A4B2C.toInt()
     ),
     INFO_STRIP("信息条", 0xFF13211F.toInt(), 0xFFFFFFFF.toInt(), "时间与地点并排"),
-    WORK_ORDER("工单标签", 0xFF152A32.toInt(), 0xFFFFFFFF.toInt(), "项目标题优先");
+    WORK_ORDER("工单标签", 0xFF152A32.toInt(), 0xFFFFFFFF.toInt(), "项目标题优先"),
+    A2_GRADIENT("蓝绿渐变", 0xFF243F89.toInt(), -1, "时间和地点", "A2"),
+    A3_PAPER("纸质工单", 0xFFF1E8D6.toInt(), 0xFF242322.toInt(), "米色票据", "A3"),
+    A4_DOCUMENT("蓝边标签", 0xFFF5F7FB.toInt(), 0xFF142544.toInt(), "蓝色文件签", "A4"),
+    A5_MINIMAL("极简落款", 0xFF18242B.toInt(), -1, "白字和细线", "A5"),
+    A6_LOCATION("绿色定位", 0xFF204D3D.toInt(), -1, "地点优先", "A6"),
+    B1_DATE_TAB("橙色日期签", 0xFF142237.toInt(), -1, "日期在卡片上方", "B1"),
+    B2_INDUSTRIAL("黄黑工业", 0xFF263238.toInt(), -1, "醒目时间块", "B2"),
+    B3_FADE("紫红渐隐", 0xFFA32B61.toInt(), -1, "尾部渐隐", "B3"),
+    B4_WHITE_PIN("白底定位", 0xFFF4F7FC.toInt(), 0xFF142642.toInt(), "亮底深字", "B4"),
+    B5_DIGITAL("复古数字钟", 0xFF362415.toInt(), 0xFFFFDA99.toInt(), "琥珀色七段钟", "B5");
 
     /**
      * 选单 / 预览 / 成片统一标题。
@@ -75,7 +85,17 @@ enum class WatermarkTemplate(
         ATTENDANCE -> "考勤水印"
         EVIDENCE -> "取证水印"
         WORK_REPORT -> "工作汇报"
-        INFO_STRIP, WORK_ORDER -> displayName
+        else -> displayName
+    }
+
+    /** Retain old storage identifiers but never offer or render the old designs. */
+    fun activeDesign(): WatermarkTemplate = when (this) {
+        ENGINEERING -> A5_MINIMAL
+        DUTY, EVIDENCE -> B1_DATE_TAB
+        ATTENDANCE -> A6_LOCATION
+        WORK_ORDER, WORK_REPORT -> A3_PAPER
+        GENERAL, PROPERTY_INSPECTION, INFO_STRIP -> A2_GRADIENT
+        else -> this
     }
 
     fun resolvedHeaderColor(): Int = if (headerColor != 0) headerColor else backgroundColor
@@ -84,10 +104,11 @@ enum class WatermarkTemplate(
         fun fromDisplayName(name: String): WatermarkTemplate =
             entries.find { it.displayName == name || it.cardTitle() == name } ?: GENERAL
 
-        fun default(): WatermarkTemplate = PROPERTY_INSPECTION
+        fun default(): WatermarkTemplate = A2_GRADIENT
 
         fun menuEntries(): List<WatermarkTemplate> = listOf(
-            PROPERTY_INSPECTION, DUTY, ENGINEERING, INFO_STRIP, WORK_ORDER
+            A2_GRADIENT, A3_PAPER, A4_DOCUMENT, A5_MINIMAL, A6_LOCATION,
+            B1_DATE_TAB, B2_INDUSTRIAL, B3_FADE, B4_WHITE_PIN, B5_DIGITAL
         )
     }
 }

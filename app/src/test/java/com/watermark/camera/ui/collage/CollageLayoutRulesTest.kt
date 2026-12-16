@@ -16,7 +16,16 @@ class CollageLayoutRulesTest {
     }
 
     @Test fun everyPermittedCountHasARecommendedTemplateThatUsesAllPhotos() {
-        for (count in 2..10) assertTrue(recommendedCollageTemplate(count).fitsPhotoCount(count))
+        for (count in 2..CollageTemplate.MAX_PHOTOS) assertTrue(recommendedCollageTemplate(count).fitsPhotoCount(count))
+    }
+
+    @Test fun largerBatchesUseGridWithoutTruncatingOrOverflowing() {
+        assertEquals(CollageTemplate.Dense, recommendedCollageTemplate(3))
+        assertEquals(CollageTemplate.Grid9, recommendedCollageTemplate(11))
+        assertTrue(CollageTemplate.Grid9.fitsPhotoCount(9))
+        assertTrue(CollageTemplate.Grid9.fitsPhotoCount(10))
+        assertTrue(CollageTemplate.Grid9.fitsPhotoCount(27))
+        assertFalse(CollageTemplate.Grid9.fitsPhotoCount(28))
     }
 
     @Test fun mixedAspectRatiosKeepFullImage() {

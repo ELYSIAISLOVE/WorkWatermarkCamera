@@ -38,10 +38,25 @@ class BitmapDecoder {
             val start = System.currentTimeMillis()
             val jpegBytes = imageProxyToJpeg(imageProxy)
             val bitmap = decodeSampled(jpegBytes, maxDimension)
-            val rotated = rotateBitmap(bitmap, imageProxy.imageInfo.rotationDegrees)
-            if (rotated !== bitmap && !bitmap.isRecycled) bitmap.recycle()
-            Logger.i(TAG, "Decoded ${rotated.width}x${rotated.height} in ${System.currentTimeMillis() - start}ms")
-            return rotated
+            val viewport = imageProxy.cropRect
+            val crop = captureViewportCrop(
+                bitmap.width, bitmap.height, imageProxy.width, imageProxy.height,
+                CaptureCrop(viewport.left, viewport.top, viewport.right, viewport.bottom),
+            )
+            val rotation = imageProxy.imageInfo.rotationDegrees
+            val result = if (rotation == 0 && crop.left == 0 && crop.top == 0 &&
+                crop.width == bitmap.width && crop.height == bitmap.height
+            ) bitmap else {
+                try {
+                    val matrix = if (rotation == 0) null else Matrix().apply { postRotate(rotation.toFloat()) }
+                    Bitmap.createBitmap(bitmap, crop.left, crop.top, crop.width, crop.height, matrix, true)
+                } catch (error: Throwable) {
+                    bitmap.recycle()
+                    throw error
+                }.also { if (it !== bitmap) bitmap.recycle() }
+            }
+            Logger.i(TAG, "Decoded ${result.width}x${result.height} in ${System.currentTimeMillis() - start}ms")
+            return result
         } finally {
             try { imageProxy.close() } catch (_: Exception) {}
         }
@@ -163,14 +178,6 @@ class BitmapDecoder {
             inSampleSize *= 2
         }
         return inSampleSize
-    }
-
-    private fun rotateBitmap(source: Bitmap, degrees: Int): Bitmap {
-        if (degrees == 0) return source
-        val matrix = Matrix().apply { postRotate(degrees.toFloat()) }
-        val rotated = Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
-        if (!source.isRecycled) source.recycle()
-        return rotated
     }
 
     fun decodeFile(path: String, maxDimension: Int = 2048): Bitmap {

@@ -8,10 +8,10 @@ import com.watermark.camera.data.collage.CollageTemplate
 @Immutable
 data class CollageUiState(
     val photoPaths: List<String> = emptyList(),
-    val template: CollageTemplate = CollageTemplate.Grid4,
+    val template: CollageTemplate = CollageTemplate.Dense,
     val projectText: String = "",
     val locationText: String = "",
-    val spacingDp: Float = 4f,
+    val spacingDp: Float = 2f,
     val cornerDp: Float = 0f,
     val isGenerating: Boolean = false,
     val isImporting: Boolean = false,
@@ -23,6 +23,7 @@ data class CollageUiState(
     val heading: CollageHeading = CollageHeading(),
     val turns: Map<String, Int> = emptyMap(),
     val resumePrompt: Boolean = false,
+    val selectedPath: String? = null,
 ) {
     val canGenerate: Boolean get() = countSatisfied && !isGenerating && !isImporting
     val requiredCount: Int get() = template.minimumPhotos
@@ -34,4 +35,12 @@ data class CollageUiState(
 sealed interface CollageUiEvent {
     data class Saved(val uri: String) : CollageUiEvent
     data class Message(val text: String, val isError: Boolean = false) : CollageUiEvent
+}
+
+/** Replacing a source changes the selected identity (if selected), but never its slot. */
+internal fun CollageUiState.replacePhoto(old: String, new: String): CollageUiState {
+    val index = photoPaths.indexOf(old)
+    if (index < 0 || new in photoPaths || new.isBlank()) return this
+    val paths = photoPaths.toMutableList().apply { this[index] = new }
+    return copy(photoPaths = paths, turns = turns - old, selectedPath = if (selectedPath == old) new else selectedPath)
 }

@@ -75,7 +75,7 @@ class WatermarkOverlayView @JvmOverloads constructor(
     var onPositionChanged: ((WatermarkPosition) -> Unit)? = null
     var onCardClick: (() -> Unit)? = null
 
-    private val renderer = WatermarkRenderer()
+    private val renderer = WatermarkRenderer(context)
     private var lastMetrics: WatermarkRenderer.CardMetrics? = null
     private val handler = Handler(Looper.getMainLooper())
     private val ticker = object : Runnable {
@@ -96,7 +96,6 @@ class WatermarkOverlayView @JvmOverloads constructor(
     private var scaleAnimator: ValueAnimator? = null
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
-    private val edgePx = context.dimenF(R.dimen.watermark_edge_margin)
     private val snapRadiusPx = context.dimenF(R.dimen.snap_radius)
     private val dragScale = context.percentRes(R.integer.card_drag_scale_percent)
 
@@ -109,63 +108,52 @@ class WatermarkOverlayView @JvmOverloads constructor(
     /** 拖动时的描边矩形，复用避免 onDraw 分配（规范 §17）。 */
     private val outlineRect = RectF()
 
-    private fun dp(value: Float): Float = value * resources.displayMetrics.density
+    private fun currentPlane(): WatermarkGeometry.Plane = renderer.orientationPlane(
+        width.toFloat(), height.toFloat(), watermarkConfig, deviceOrientation,
+    )
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (width <= 0 || height <= 0) return
 
-        val orient = if (watermarkConfig.useGyroscope) deviceOrientation
-        else OrientationHelper.DeviceOrientation.PORTRAIT
-        // Measure the same gravity-resolved configuration that Renderer.draw
-        // will use.  This keeps the hit rectangle and snap outline aligned
-        // when a persisted right/top anchor is remapped for the current
-        // orientation.
-        val effectiveConfig = renderer.applyGravityEdge(watermarkConfig, orient)
-
-        // 先量出卡片位置，再围绕卡片中心做拖动放大，避免整块画面跳动
+        val plane = currentPlane()
+        val orient = deviceOrientation
+        // Resolve hit geometry in the same upright plane used by the burn-in renderer.
         val metrics = renderer.measure(
-            areaWidth = width.toFloat(),
-            areaHeight = height.toFloat(),
-            config = effectiveConfig,
+            areaWidth = plane.logicalWidth,
+            areaHeight = plane.logicalHeight,
+            config = watermarkConfig,
             locationText = locationText,
             timeMs = timeMs,
             timeBadge = timeBadge,
-            previewMode = true
         )
         lastMetrics = metrics
-
-        if (metrics != null && pressScale != 1f) {
-            val cx = metrics.left + metrics.width / 2f
-            val cy = metrics.top + metrics.height / 2f
+        val screen = metrics?.let { plane.screenBounds(it.bounds) }
+        if (screen != null && pressScale != 1f) {
             canvas.save()
-            canvas.scale(pressScale, pressScale, cx, cy)
-            renderer.draw(
-                canvas, width.toFloat(), height.toFloat(), watermarkConfig, locationText,
-                orient, timeMs, timeBadge, previewMode = true
-            )
+            canvas.scale(pressScale, pressScale, screen.centerX, screen.centerY)
+            renderer.draw(canvas, width.toFloat(), height.toFloat(), watermarkConfig, locationText,
+                orient, timeMs, timeBadge, previewMode = true)
             canvas.restore()
         } else {
-            renderer.draw(
-                canvas, width.toFloat(), height.toFloat(), watermarkConfig, locationText,
-                orient, timeMs, timeBadge, previewMode = true
-            )
+            renderer.draw(canvas, width.toFloat(), height.toFloat(), watermarkConfig, locationText,
+                orient, timeMs, timeBadge, previewMode = true)
         }
 
-        if (dragging && metrics != null) {
-            val cx = metrics.left + metrics.width / 2f
-            val cy = metrics.top + metrics.height / 2f
-            val halfW = metrics.width / 2f * pressScale
-            val halfH = metrics.height / 2f * pressScale
-            outlineRect.set(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
-            canvas.drawRoundRect(outlineRect, metrics.radius, metrics.radius, outlinePaint)
+        if (dragging && screen != null) {
+            val halfW = screen.width / 2f * pressScale
+            val halfH = screen.height / 2f * pressScale
+            outlineRect.set(screen.centerX - halfW, screen.centerY - halfH,
+                screen.centerX + halfW, screen.centerY + halfH)
+            val radius = metrics.radius * pressScale
+            canvas.drawRoundRect(outlineRect, radius, radius, outlinePaint)
         }
     }
 
     // 吸附只处理触感和位置，不再在取景区绘制九个定位点。
-    private fun snapPositions(w: Float, h: Float, cardW: Float, cardH: Float): List<Pair<Float, Float>> {
-        val xs = floatArrayOf(edgePx, (w - cardW) / 2f, w - cardW - edgePx)
-        val ys = floatArrayOf(edgePx, (h - cardH) / 2f, h - cardH - edgePx)
+    private fun snapPositions(edge: Float, travel: WatermarkGeometry.Point): List<Pair<Float, Float>> {
+        val xs = floatArrayOf(edge, edge + travel.x / 2f, edge + travel.x)
+        val ys = floatArrayOf(edge, edge + travel.y / 2f, edge + travel.y)
         val list = ArrayList<Pair<Float, Float>>(9)
         for (x in xs) for (y in ys) list.add(x to y)
         return list
@@ -174,18 +162,18 @@ class WatermarkOverlayView @JvmOverloads constructor(
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val m = lastMetrics ?: return false
+        val plane = currentPlane()
+        val point = plane.screenToLogical(event.x, event.y)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                val inside = event.x >= m.left && event.x <= m.left + m.width &&
-                    event.y >= m.top && event.y <= m.top + m.height
-                if (!inside) return false
+                if (!m.bounds.contains(point.x, point.y)) return false
                 dragging = true
                 moved = false
                 snappedIndex = -1
                 downX = event.x
                 downY = event.y
-                grabDx = event.x - m.left
-                grabDy = event.y - m.top
+                grabDx = point.x - m.left
+                grabDy = point.y - m.top
                 parent?.requestDisallowInterceptTouchEvent(true)
                 animateScale(dragScale, Motion.duration(context, R.integer.motion_focus_pulse))
                 return true
@@ -198,15 +186,13 @@ class WatermarkOverlayView @JvmOverloads constructor(
                 }
                 if (!moved) return true
 
-                val cardW = m.width
-                val cardH = m.height
-                val maxLeft = (width - cardW - edgePx).coerceAtLeast(edgePx)
-                val maxTop = (height - cardH - edgePx).coerceAtLeast(edgePx)
-                var left = (event.x - grabDx).coerceIn(edgePx, maxLeft)
-                var top = (event.y - grabDy).coerceIn(edgePx, maxTop)
+                val edge = WatermarkGeometry.edge(plane.logicalWidth, plane.logicalHeight)
+                val travel = WatermarkGeometry.ranges(plane.logicalWidth, plane.logicalHeight, m.width, m.height)
+                var left = (point.x - grabDx).coerceIn(edge, edge + travel.x)
+                var top = (point.y - grabDy).coerceIn(edge, edge + travel.y)
 
-                // 吸附：进入吸附点 16dp 范围内吸附，只在进入时触发一次触感
-                val positions = snapPositions(width.toFloat(), height.toFloat(), cardW, cardH)
+                // Snap against the same coordinates that compose the photo (no separate dp margin).
+                val positions = snapPositions(edge, travel)
                 var bestIndex = -1
                 var bestDist = Float.MAX_VALUE
                 for ((i, p) in positions.withIndex()) {
@@ -227,10 +213,8 @@ class WatermarkOverlayView @JvmOverloads constructor(
                     snappedIndex = -1
                 }
 
-                val rangeX = (width - cardW - edgePx * 2f).coerceAtLeast(1f)
-                val rangeY = (height - cardH - edgePx * 2f).coerceAtLeast(1f)
-                val nx = ((left - edgePx) / rangeX).coerceIn(0f, 1f)
-                val ny = ((top - edgePx) / rangeY).coerceIn(0f, 1f)
+                val nx = ((left - edge) / travel.x.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                val ny = ((top - edge) / travel.y.coerceAtLeast(1f)).coerceIn(0f, 1f)
                 val slot = slotFor(nx, ny)
                 watermarkConfig = watermarkConfig.copy(customX = nx, customY = ny, position = slot)
                 onDragPosition?.invoke(nx, ny, slot)

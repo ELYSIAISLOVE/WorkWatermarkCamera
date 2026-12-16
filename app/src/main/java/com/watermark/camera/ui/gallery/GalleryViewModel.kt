@@ -261,22 +261,14 @@ class GalleryViewModel @Inject constructor(
             emit(GalleryUiEvent.SendToCollage(emptyList()))
             return
         }
-        val visible = state.items.mapTo(hashSetOf()) { it.uri }
-        val paths = state.selectedUris.filter { it in visible }
-        if (paths.size != state.selectedCount) {
-            emit(GalleryUiEvent.Message("有选中的照片无法读取，请重新选择", isError = true))
-            return
+        when (val handoff = galleryCollageSelection(state.selectedUris, state.items.mapTo(hashSetOf()) { it.uri })) {
+            is GalleryCollageSelection.Ready -> {
+                clearSelection()
+                emit(GalleryUiEvent.SendToCollage(handoff.uris))
+            }
+            is GalleryCollageSelection.Blocked ->
+                emit(GalleryUiEvent.Message(handoff.message, isError = true))
         }
-        if (paths.size > 10) {
-            emit(GalleryUiEvent.Message("最多支持 10 张，请减少选图数量", isError = true))
-            return
-        }
-        if (paths.size < 2) {
-            emit(GalleryUiEvent.Message("请至少选择 2 张照片", isError = true))
-            return
-        }
-        clearSelection()
-        emit(GalleryUiEvent.SendToCollage(paths))
     }
 
     fun setColumns(columns: Int) {

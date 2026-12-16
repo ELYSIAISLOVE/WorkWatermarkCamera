@@ -6,13 +6,13 @@ import com.watermark.camera.data.model.WatermarkConfig
 import com.watermark.camera.util.Logger
 import com.watermark.camera.util.OrientationHelper
 
-class WatermarkCanvas {
+class WatermarkCanvas(context: android.content.Context) {
 
     companion object {
         private const val TAG = "WatermarkCanvas"
     }
 
-    private val renderer = WatermarkRenderer()
+    private val renderer = WatermarkRenderer(context)
 
     fun drawWatermark(
         sourceBitmap: Bitmap,

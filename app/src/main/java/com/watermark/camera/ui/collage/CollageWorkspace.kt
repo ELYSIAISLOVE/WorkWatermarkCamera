@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -84,31 +83,30 @@ internal fun CollageWorkspace(
         }
         val gestures = if (!enabled) Modifier else Modifier
             .pointerInput(result, paths, x, y, widthPx, heightPx) {
-                detectTapGestures { point ->
-                    paths.getOrNull(slotAt(point, imageOnly = false))?.let(select)
-                }
-            }
-            .pointerInput(result, paths, x, y, widthPx, heightPx) {
-                if (paths.size > 1) awaitEachGesture {
+                awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val index = slotAt(down.position, imageOnly = true)
                     val from = paths.getOrNull(index) ?: return@awaitEachGesture
                     val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-                    source = index
-                    finger = held.position
-                    select(from)
                     try {
                         while (true) {
-                            // Once the long press wins, take motion before the preview's scroll
-                            // child. An ordinary swipe still scrolls before a long press wins.
+                            // Once the long press wins, consume before vertical scroll. Sliding
+                            // before this timeout remains regular scrolling, never selection.
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             val change = event.changes.firstOrNull { it.id == held.id } ?: break
                             if (event.changes.any { it.id != held.id && it.pressed }) break
                             finger = change.position
+                            if (paths.size > 1 && source < 0 && change.pressed &&
+                                (finger - held.position).getDistance() >= viewConfiguration.touchSlop) {
+                                source = index
+                            }
                             change.consume()
                             if (!change.pressed) {
-                                val to = paths.getOrNull(slotAt(finger, imageOnly = false))
-                                if (to != null && from != to) move(from, to)
+                                if (source >= 0) {
+                                    val to = paths.getOrNull(slotAt(finger, imageOnly = false))
+                                    if (to != null && from != to) move(from, to)
+                                }
+                                select(from)
                                 break
                             }
                         }
@@ -121,7 +119,7 @@ internal fun CollageWorkspace(
             Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(top = topPadding),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.requiredSize(imageWidth, imageHeight)) {
-                    Image(image, "拼图预览，长按照片拖动排序", Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+                    Image(image, "拼图预览；长按松手选中，长按后拖动排序", Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
                     Canvas(Modifier.fillMaxSize()) {
                         val target = if (source >= 0) slotAt(finger, imageOnly = false) else -1
                         fun outline(rect: CollageRect, stroke: Float, alpha: Float, shade: Float = 0f) {

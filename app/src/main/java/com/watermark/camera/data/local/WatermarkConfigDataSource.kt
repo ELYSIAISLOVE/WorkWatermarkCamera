@@ -134,10 +134,10 @@ class WatermarkConfigDataSource @Inject constructor(
         return WatermarkConfig(
             template = try {
                 val raw = WatermarkTemplate.valueOf(json.getString("template"))
-                // 旧「工作汇报」迁移到物业巡检，避免继续走已下线样式
-                if (raw == WatermarkTemplate.WORK_REPORT) WatermarkTemplate.PROPERTY_INSPECTION else raw
+                // Keep the legacy identifier for its saved form fields. Renderer resolves its new design.
+                raw
             } catch (e: Exception) {
-                WatermarkTemplate.PROPERTY_INSPECTION
+                WatermarkTemplate.default()
             },
             timeStyle = try {
                 TimeStyle.valueOf(json.optString("timeStyle", "DEFAULT"))

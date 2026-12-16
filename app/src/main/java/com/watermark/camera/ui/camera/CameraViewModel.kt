@@ -4,6 +4,7 @@ import android.content.Context
 import android.location.Location
 import android.os.SystemClock
 import androidx.camera.core.Preview
+import androidx.camera.core.ViewPort
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -113,9 +114,6 @@ class CameraViewModel @Inject constructor(
     private val processSemaphore = Semaphore(1)
     private val captureMutex = Mutex()
     private val previewMutex = Mutex()
-
-    private var deviceOrientation: OrientationHelper.DeviceOrientation =
-        OrientationHelper.DeviceOrientation.PORTRAIT
 
     private var locationData: LocationData? = null
     private var placeAnchor: LocationData? = null
@@ -277,7 +275,7 @@ class CameraViewModel @Inject constructor(
     }
 
     fun applyTemplate(template: WatermarkTemplate) =
-        updateConfig { it.copy(template = template) }
+        updateConfig { if (it.template.activeDesign() == template) it else it.copy(template = template) }
 
     fun applyTimeStyle(style: TimeStyle) = updateConfig { it.copy(timeStyle = style) }
 
@@ -407,15 +405,14 @@ class CameraViewModel @Inject constructor(
         }
     }
 
-    fun setDeviceOrientation(orientation: OrientationHelper.DeviceOrientation) {
-        deviceOrientation = orientation
-    }
+    fun updatePreviewRotation(rotation: Int) = cameraRepository.updatePreviewRotation(rotation)
 
     // ---------------------------------------------------------------- 取景与相机
 
     fun startPreview(
         lifecycleOwner: LifecycleOwner,
         surfaceProvider: Preview.SurfaceProvider,
+        viewport: ViewPort?,
         retry: Boolean = false,
     ) {
         val granted = cameraRepository.hasCameraPermission()
@@ -427,7 +424,7 @@ class CameraViewModel @Inject constructor(
                 _uiState.update { it.copy(phase = CameraPhase.STARTING, errorMessage = null) }
                 try {
                     if (retry) cameraRepository.stopPreview()
-                    cameraRepository.startPreview(lifecycleOwner, surfaceProvider).getOrThrow()
+                    cameraRepository.startPreview(lifecycleOwner, surfaceProvider, viewport).getOrThrow()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
@@ -480,7 +477,7 @@ class CameraViewModel @Inject constructor(
 
     // ---------------------------------------------------------------- 拍摄
 
-    fun capture() {
+    fun capture(targetRotation: Int) {
         if (!_uiState.value.canCapture) return
         if (!capturePhotoUseCase.isCaptureAvailable()) return
 
@@ -500,9 +497,10 @@ class CameraViewModel @Inject constructor(
         val frozenLocation = when {
             frozen.manualPlace != null -> frozen.watermarkLocationText
             frozenLocationData != null && frozen.locationState == LocationUiState.OK -> frozen.locationText
+            frozen.locationState == LocationUiState.DENIED ||
+                frozen.locationState == LocationUiState.FAILED -> frozen.watermarkLocationText
             else -> "未获取位置"
         }
-        val frozenOrientation = deviceOrientation
         val frozenTrustedTime = trustedTimeProvider.now()
 
         beginProgress()
@@ -510,7 +508,7 @@ class CameraViewModel @Inject constructor(
 
         viewModelScope.launch {
             captureMutex.withLock {
-                val captureResult = runCatching { capturePhotoUseCase() }
+                val captureResult = runCatching { capturePhotoUseCase(targetRotation) }
                     .getOrElse { Result.failure(it) }
 
                 captureResult.onSuccess { result ->
@@ -523,7 +521,7 @@ class CameraViewModel @Inject constructor(
                                     watermarkConfig = frozenConfig,
                                     locationStr = frozenLocation,
                                     locationData = frozenLocationData,
-                                    deviceOrientation = frozenOrientation,
+                                    deviceOrientation = OrientationHelper.DeviceOrientation.PORTRAIT,
                                     trustedTime = frozenTrustedTime,
                                 )
                             )

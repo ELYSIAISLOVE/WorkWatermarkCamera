@@ -19,15 +19,17 @@ class CollageTemplateTest {
         val firstTouch = CollageTemplate.Grid4
         assertEquals(4, firstTouch.maxPhotos)
 
-        // 2) 列表必须恰好是四个单例，且顺序与 UI 一致
+        // 2) 列表必须保留原四种布局的编号，且顺序与 UI 一致
         val all = CollageTemplate.ALL
-        assertEquals(4, all.size)
+        assertEquals(5, all.size)
         assertSame(CollageTemplate.Grid2, all[0])
         assertSame(CollageTemplate.Grid4, all[1])
         assertSame(CollageTemplate.Grid9, all[2])
         assertSame(CollageTemplate.VerticalLong, all[3])
+        assertSame(CollageTemplate.Dense, all[4])
+        assertEquals(27, CollageTemplate.Grid9.maxPhotos)
         assertEquals(
-            listOf("双图并排", "四宫格", "九宫格", "竖向长图"),
+            listOf("双图并排", "四宫格", "九宫格", "竖向长图", "智能密排"),
             all.map { it.displayName }
         )
     }

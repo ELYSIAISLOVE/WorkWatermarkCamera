@@ -20,6 +20,17 @@ class CollageWorkspaceFlowTest {
         assertSame(photos, moveCollagePhoto(photos, "alpha", "alpha"))
     }
 
+    @Test fun replacingSelectedPhotoKeepsItsSlotAndSelectionButNotOldRotation() {
+        val original = CollageUiState(photoPaths = listOf("a", "old", "c"), selectedPath = "old",
+            turns = mapOf("old" to 1, "c" to 3))
+        val replaced = original.replacePhoto("old", "new")
+        assertEquals(listOf("a", "new", "c"), replaced.photoPaths)
+        assertEquals("new", replaced.selectedPath)
+        assertEquals(mapOf("c" to 3), replaced.turns)
+        assertSame(original, original.replacePhoto("old", "c"))
+        assertSame(original, original.replacePhoto("removed", "new"))
+    }
+
     @Test fun draftRetainsNewDragOrderAndRotationFollowsIdentityNotSlot() {
         val source = listOf("portrait", "missing-placeholder", "landscape")
         val reordered = moveCollagePhoto(source, "landscape", "portrait")

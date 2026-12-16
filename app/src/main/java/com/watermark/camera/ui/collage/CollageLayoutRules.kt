@@ -3,15 +3,16 @@ package com.watermark.camera.ui.collage
 import com.watermark.camera.data.collage.CollageTemplate
 
 internal val CollageTemplate.minimumPhotos: Int
-    get() = if (this == CollageTemplate.VerticalLong) 2 else maxPhotos
+    get() = when (this) {
+        CollageTemplate.Grid4 -> 4
+        else -> 2
+    }
 
 internal fun CollageTemplate.fitsPhotoCount(count: Int): Boolean = count in minimumPhotos..maxPhotos
 
 internal fun recommendedCollageTemplate(count: Int): CollageTemplate = when (count) {
-    in 0..2 -> CollageTemplate.Grid2
-    4 -> CollageTemplate.Grid4
-    9 -> CollageTemplate.Grid9
-    else -> CollageTemplate.VerticalLong
+    in 0..CollageTemplate.Dense.maxPhotos -> CollageTemplate.Dense
+    else -> CollageTemplate.Grid9
 }
 
 

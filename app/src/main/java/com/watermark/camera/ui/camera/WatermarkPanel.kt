@@ -23,6 +23,9 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
+import com.watermark.camera.ui.design.WmTheme
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -92,7 +95,7 @@ fun WatermarkPanel(
     editContent: Boolean = false,
 ) {
     var activeTab by rememberSaveable(editContent) { mutableStateOf(if (editContent) 1 else 0) }
-    val colors = WatermarkSheetPalette
+    val colors = watermarkSheetPalette()
     WatermarkSheet(
         onDismiss = onDismiss,
         modifier = modifier,
@@ -110,7 +113,6 @@ fun WatermarkPanel(
                 WatermarkSection(title = "模板")
                 WatermarkTemplatePicker(
                     current = config.template,
-                    timeStyle = config.timeStyle,
                     onSelect = onTemplate,
                 )
 
@@ -197,7 +199,7 @@ private fun FieldToggle(
     onToggleField: (String, Boolean) -> Unit,
 ) {
     val visible = !config.isFieldHidden(key)
-    val palette = WatermarkSheetPalette
+    val palette = watermarkSheetPalette()
     Box(
         Modifier
             .background(if (visible) palette.selected else palette.surface, RoundedCornerShape(10.dp))
@@ -205,7 +207,7 @@ private fun FieldToggle(
             .semantics { contentDescription = "${label}：${if (visible) "已显示" else "已隐藏"}" }
             .heightIn(min = 48.dp).padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(label, color = if (visible) palette.accent else palette.muted, style = WmTypography.labelMedium) }
+    ) { Text(label, color = if (visible) palette.accentText else palette.muted, style = WmTypography.labelMedium) }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -227,17 +229,18 @@ private fun WmTextField(
             requester.bringIntoView()
         }
     }
+    val p = watermarkSheetPalette()
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
         colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = WatermarkSheetPalette.text,
-            unfocusedTextColor = WatermarkSheetPalette.text,
-            cursorColor = WatermarkSheetPalette.accent,
-            focusedBorderColor = WatermarkSheetPalette.accent,
-            unfocusedBorderColor = WatermarkSheetPalette.outline,
-            focusedLabelColor = WatermarkSheetPalette.accent,
-            unfocusedLabelColor = WatermarkSheetPalette.muted,
+            focusedTextColor = p.text,
+            unfocusedTextColor = p.text,
+            cursorColor = p.accentText,
+            focusedBorderColor = p.accentText,
+            unfocusedBorderColor = p.outline,
+            focusedLabelColor = p.accentText,
+            unfocusedLabelColor = p.muted,
         ),
         label = { Text(text = label, style = WmTypography.labelMedium) },
         singleLine = true,
@@ -255,16 +258,37 @@ private fun WmTextField(
     )
 }
 
-// Camera watermark styling is local; changing the system theme won't change this palette.
-internal object WatermarkSheetPalette {
-    val panel = Color(0xFF20292D)
-    val surface = Color(0xFF151F23)
-    val selected = Color(0xFF23443A)
-    val text = Color(0xFFEDF3F3)
-    val muted = Color(0xFFA5B5B8)
-    val accent = Color(0xFF8BDFBD)
-    val onAccent = Color(0xFF0D271F)
-    val outline = Color(0xFF455359)
+internal data class WatermarkSheetPalette(
+    val panel: Color,
+    val surface: Color,
+    val selected: Color,
+    val text: Color,
+    val muted: Color,
+    val accent: Color,
+    val accentControl: Color,
+    val accentText: Color,
+    val onAccent: Color,
+    val outline: Color,
+)
+
+/** UI-only colors, never used to render watermarks into photos. */
+@Composable
+internal fun watermarkSheetPalette(): WatermarkSheetPalette {
+    val theme = WmTheme.colors
+    val light = theme.surface.luminance() > .5f
+    val sky = Color(0xFF79CAFF)
+    return WatermarkSheetPalette(
+        panel = theme.surface,
+        surface = theme.surfaceVariant,
+        selected = sky.copy(alpha = if (light) .26f else .22f).compositeOver(theme.surface),
+        text = theme.onSurface,
+        muted = theme.onSurfaceVariant,
+        accent = sky,
+        accentControl = if (light) Color(0xFF3689C2) else sky,
+        accentText = if (light) Color(0xFF11547F) else Color(0xFFA6DFFF),
+        onAccent = Color(0xFF122D41),
+        outline = theme.outline,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -276,7 +300,7 @@ private fun WatermarkSheet(
     subtitle: String,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val p = WatermarkSheetPalette
+    val p = watermarkSheetPalette()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -308,7 +332,7 @@ private fun WatermarkSheet(
 
 @Composable
 private fun WatermarkTabs(options: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit) {
-    val p = WatermarkSheetPalette
+    val p = watermarkSheetPalette()
     Row(
         Modifier.fillMaxWidth().background(p.surface, RoundedCornerShape(12.dp))
             .padding(3.dp).selectableGroup(),
@@ -321,7 +345,7 @@ private fun WatermarkTabs(options: List<String>, selectedIndex: Int, onSelect: (
                     .selectable(selected, role = Role.Tab, onClick = { onSelect(index) }),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(title, color = if (selected) p.accent else p.muted, style = WmTypography.labelMedium)
+                Text(title, color = if (selected) p.accentText else p.muted, style = WmTypography.labelMedium)
             }
         }
     }
@@ -329,7 +353,8 @@ private fun WatermarkTabs(options: List<String>, selectedIndex: Int, onSelect: (
 
 @Composable
 private fun WatermarkSection(title: String) {
-    Text(title, style = WmTypography.titleMedium, color = WatermarkSheetPalette.text,
+    val p = watermarkSheetPalette()
+    Text(title, style = WmTypography.titleMedium, color = p.text,
         modifier = Modifier.padding(top = 16.dp, bottom = 6.dp).semantics { heading() })
 }
 
@@ -338,16 +363,16 @@ private fun WatermarkSlider(
     title: String, valueText: String, value: Float,
     onValueChange: (Float) -> Unit, valueRange: ClosedFloatingPointRange<Float>,
 ) {
-    val p = WatermarkSheetPalette
+    val p = watermarkSheetPalette()
     Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(title, style = WmTypography.bodyMedium, color = p.text)
-            Text(valueText, style = WmTypography.labelMedium, color = p.accent)
+            Text(valueText, style = WmTypography.labelMedium, color = p.accentText)
         }
         Slider(
             value = value, onValueChange = onValueChange, valueRange = valueRange,
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = "$title $valueText" },
-            colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent,
+            colors = SliderDefaults.colors(thumbColor = p.accentControl, activeTrackColor = p.accentControl,
                 inactiveTrackColor = p.outline),
         )
     }

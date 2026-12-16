@@ -60,11 +60,11 @@ class CollageViewModel @Inject constructor(
         incoming = emptyList()
         add(pending)
     }
-    fun importPhotos(uris: List<Uri>, replace: Int = -1) {
-        val all = if (replace >= 0) uris.take(1) else uris.distinct()
+    fun importPhotos(uris: List<Uri>, replacePath: String? = null) {
+        val all = if (replacePath != null) uris.take(1) else uris.distinct()
         if (all.isEmpty() || _uiState.value.isGenerating || _uiState.value.isImporting) return
-        if (replace < 0 && _uiState.value.photoPaths.size + all.count { it.toString() !in _uiState.value.photoPaths } > 10) {
-            notice("最多支持 10 张，请减少选图数量")
+        if (replacePath == null && _uiState.value.photoPaths.size + all.count { it.toString() !in _uiState.value.photoPaths } > CollageTemplate.MAX_PHOTOS) {
+            notice("拼图最多支持 ${CollageTemplate.MAX_PHOTOS} 张照片，请减少选图数量")
             return
         }
         _uiState.update { it.copy(isImporting = true) }
@@ -72,14 +72,9 @@ class CollageViewModel @Inject constructor(
             val chosen = mutableListOf<String>()
             try {
                 for (uri in all) chosen += withContext(Dispatchers.IO) { durableSource(uri) }
-                if (replace < 0) add(chosen) else chosen.firstOrNull()?.let { path ->
-                    edit { state ->
-                        val photos = state.photoPaths.toMutableList()
-                        if (replace !in photos.indices || path in photos) state else {
-                            val old = photos.set(replace, path)
-                            state.copy(photoPaths = photos, turns = state.turns - old)
-                        }
-                    }
+                if (replacePath == null) add(chosen) else chosen.firstOrNull()?.let { path ->
+                    if (path != replacePath && path in _uiState.value.photoPaths) notice("这张照片已经在拼图里")
+                    else edit { it.replacePhoto(replacePath, path) }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -137,14 +132,14 @@ class CollageViewModel @Inject constructor(
     private fun add(values: List<String>) {
         val old = _uiState.value
         val all = (old.photoPaths + values.filter { it.isNotBlank() }).distinct()
-        if (all.size > 10) { notice("最多支持 10 张，请减少选图数量"); return }
+        if (all.size > CollageTemplate.MAX_PHOTOS) { notice("拼图最多支持 ${CollageTemplate.MAX_PHOTOS} 张照片，请减少选图数量"); return }
         if (all != old.photoPaths) edit { it.copy(photoPaths = all, template = if (it.photoPaths.isNotEmpty() && it.template.fitsPhotoCount(all.size)) it.template else recommendedCollageTemplate(all.size)) }
     }
     fun remove(index: Int) = edit {
         if (index !in it.photoPaths.indices) it else {
             val photos = it.photoPaths.toMutableList()
             val old = photos.removeAt(index)
-            it.copy(photoPaths = photos, turns = it.turns - old,
+            it.copy(photoPaths = photos, turns = it.turns - old, selectedPath = it.selectedPath.takeUnless { path -> path == old },
                 template = if (it.template.fitsPhotoCount(photos.size)) it.template else recommendedCollageTemplate(photos.size))
         }
     }
@@ -164,7 +159,15 @@ class CollageViewModel @Inject constructor(
         val target = photos.getOrNull(index + by) ?: return
         movePhoto(source, target)
     }
-    fun rotate(path: String) = edit { it.copy(turns = it.turns + (path to (((it.turns[path] ?: 0) + 1) % 4))) }
+    fun select(path: String?) = edit { state ->
+        if (path == null || path in state.photoPaths) state.copy(selectedPath = path) else state
+    }
+    fun rotate(path: String) = edit { state ->
+        if (path !in state.photoPaths) state else {
+            val turn = ((state.turns[path] ?: 0) + 1) % 4
+            state.copy(turns = if (turn == 0) state.turns - path else state.turns + (path to turn))
+        }
+    }
     fun setTemplate(template: CollageTemplate) = edit { if (template.fitsPhotoCount(it.photoPaths.size)) it.copy(template = template) else it }
     fun setFrame(frame: CollageFrame) = edit {
         val date = it.heading.date.ifBlank { SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date()) }
@@ -186,7 +189,7 @@ class CollageViewModel @Inject constructor(
         }
         val draft = CollageDraft(
             next.photoPaths, CollageTemplate.ALL.indexOf(next.template), next.frame,
-            next.heading, next.turns, next.spacingDp, next.cornerDp,
+            next.heading, next.turns, next.spacingDp, next.cornerDp, next.selectedPath,
         )
         prefs.edit().putString("v1", draft.encode()).apply()
         deleteOwnedCopiesLater(before.photoPaths.filterNot { it in next.photoPaths })
@@ -206,7 +209,7 @@ class CollageViewModel @Inject constructor(
         return CollageUiState(
             photoPaths = snapshot.photos, template = template, frame = snapshot.frame,
             heading = snapshot.heading, turns = snapshot.turns,
-            spacingDp = snapshot.spacing, cornerDp = snapshot.corner, resumePrompt = true,
+            spacingDp = snapshot.spacing, cornerDp = snapshot.corner, resumePrompt = true, selectedPath = snapshot.selectedPath,
         )
     }
     internal suspend fun preview(state: CollageUiState) = withContext(Dispatchers.IO) {

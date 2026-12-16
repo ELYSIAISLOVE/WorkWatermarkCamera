@@ -5,6 +5,61 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CollageWorkspaceGeometryTest {
+    @Test fun twoPortraitsPairAndWidePhotoSpansTheNextRowWithoutCropping() {
+        val geometry = denseCollageGeometry(listOf(3f to 4f, 3f to 4f, 4f to 3f), 620f, 10f, 4f, 40f)
+        val (a, b, c) = geometry.slots.map { it.photo }
+        assertEquals(50f, a.top, .001f)
+        assertEquals(10f, c.left, .001f)
+        assertEquals(610f, c.right, .001f)
+        assertEquals(a.top, b.top, .001f)
+        assertEquals(a.bottom, b.bottom, .001f)
+        assertEquals(4f, b.left - a.right, .001f)
+        assertEquals(4f, c.top - a.bottom, .001f)
+        assertEquals(.75f, a.width / a.height, .0001f)
+        assertEquals(4f / 3f, c.width / c.height, .0001f)
+    }
+
+    @Test fun grid27KeepsThreeColumnsAndHoldsNoBlankSlotsInPartialRows() {
+        val sequence = List(27) { if (it % 4 == 0) 18f to 4f else 3f to 4f }
+        for (count in listOf(8, 9, 10, 25, 26, 27)) {
+            val geometry = collageSheetGeometry(sequence.take(count), 3, false, 1440f, 36f, 6f, 100f)
+            assertEquals(count, geometry.slots.size)
+            geometry.slots.forEachIndexed { i, item ->
+                assertEquals(geometry.slots[i % 3].slot.left, item.slot.left, .001f)
+                assertEquals(i / 3, geometry.slots.take(i + 1).map { it.slot.top }.distinct().lastIndex)
+                assertEquals(sequence[i].first / sequence[i].second, item.photo.width / item.photo.height, .001f)
+            }
+            if (count % 3 == 1) assertEquals(36f, geometry.slots.last().slot.left, .001f)
+        }
+    }
+
+    @Test fun threeWideGridUsesLeadingPortraitAspectWithoutChangingColumnWidths() {
+        val dimensions = listOf(3f to 4f, 3f to 4f, 3f to 4f, 4f to 3f)
+        val grid = collageSheetGeometry(dimensions, 3, false, 600f, 10f, 5f, 80f, adaptGridAspect = true)
+        grid.slots.take(3).forEach { assertEquals(it.slot, it.photo) }
+        val last = grid.slots.last()
+        assertEquals(10f, last.slot.left, .001f)
+        assertEquals(5f, last.slot.top - grid.slots.first().slot.bottom, .001f)
+        assertEquals(4f / 3f, last.photo.width / last.photo.height, .001f)
+    }
+
+    @Test fun randomizedDenseRowsDoNotChangeOrderOrAspectRatio() {
+        val random = Random(927)
+        repeat(500) {
+            val source = List(random.nextInt(2, 11)) { random.nextInt(50, 8000).toFloat() to random.nextInt(50, 8000).toFloat() }
+            val geometry = denseCollageGeometry(source, 1440f, 36f, 5f, 234f)
+            geometry.slots.zip(source).forEach { (slot, dims) ->
+                assertEquals(dims.first / dims.second, slot.photo.width / slot.photo.height, .025f)
+                assertEquals(slot.slot, slot.photo)
+                assertTrue(slot.photo.left >= 35.9f && slot.photo.right <= 1404.1f)
+            }
+            geometry.slots.zipWithNext().forEach { (a, b) ->
+                if (a.slot.top == b.slot.top) assertEquals(5f, b.slot.left - a.slot.right, .003f)
+                else assertEquals(5f, b.slot.top - a.slot.bottom, .003f)
+            }
+        }
+    }
+
     @Test fun longSheetRetainsTheHeaderAndEachPhotoFitsWhole() {
         val sources = listOf(900f to 1600f, 1800f to 900f, null, 1600f to 900f)
         val sheet = collageSheetGeometry(sources, 1, true, 1440f, 36f, 24f, 202f)

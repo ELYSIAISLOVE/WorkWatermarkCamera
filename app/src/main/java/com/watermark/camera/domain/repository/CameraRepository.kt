@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.ViewPort
 import androidx.lifecycle.LifecycleOwner
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,14 +31,19 @@ interface CameraRepository {
      *
      * @param lifecycleOwner The lifecycle owner to bind the camera to.
      * @param previewSurface The preview surface provider (PreviewView).
+     * @param viewport Shared sensor crop for preview and capture.
      * @param lensFacing Front or back camera (default: back).
      * @return Result indicating success or failure.
      */
     suspend fun startPreview(
         lifecycleOwner: LifecycleOwner,
         previewSurface: Preview.SurfaceProvider,
+        viewport: ViewPort?,
         lensFacing: Int = CameraSelector.LENS_FACING_BACK
     ): Result<Unit>
+
+    /** Update the display-facing preview transform without rebinding its surface (main thread). */
+    fun updatePreviewRotation(rotation: Int)
 
     /**
      * Stop the camera preview and release resources.
@@ -49,7 +55,7 @@ interface CameraRepository {
      *
      * @return Result containing the captured ImageProxy, or an error.
      */
-    suspend fun capturePhoto(): Result<ImageProxy>
+    suspend fun capturePhoto(targetRotation: Int): Result<ImageProxy>
 
     /**
      * Set zoom ratio.

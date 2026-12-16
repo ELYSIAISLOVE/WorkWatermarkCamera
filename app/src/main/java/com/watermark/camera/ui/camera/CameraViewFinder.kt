@@ -1,6 +1,7 @@
 package com.watermark.camera.ui.camera
 
 import androidx.camera.view.PreviewView
+import androidx.core.view.doOnLayout
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -90,7 +91,7 @@ fun CameraViewFinder(
                 PreviewView(ctx).apply {
                     scaleType = PreviewView.ScaleType.FILL_CENTER
                     implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                }.also(onPreviewAttached)
+                }.also { view -> view.doOnLayout { onPreviewAttached(view) } }
             },
         )
 

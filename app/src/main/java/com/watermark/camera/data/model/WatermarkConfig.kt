@@ -22,7 +22,7 @@ import kotlinx.parcelize.Parcelize
  */
 @Parcelize
 data class WatermarkConfig(
-    val template: WatermarkTemplate = WatermarkTemplate.GENERAL,
+    val template: WatermarkTemplate = WatermarkTemplate.default(),
     val timeStyle: TimeStyle = TimeStyle.DEFAULT,
     /** 通用/自定义水印标题（用户输入） */
     val customTitle: String = "",

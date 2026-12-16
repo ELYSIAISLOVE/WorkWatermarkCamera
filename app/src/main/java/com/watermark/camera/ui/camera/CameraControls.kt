@@ -102,9 +102,10 @@ private fun CameraAction(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Icon(painterResource(icon), null, Modifier.size(26.dp), tint = Color.White)
+        Icon(painterResource(icon), null, Modifier.size(26.dp), tint = WmTheme.colors.onSurface)
         if (label != null) {
-            Text(label, style = WmTypography.labelSmall, color = Color.White, maxLines = 1)
+            Text(label, style = WmTypography.labelSmall, color = WmTheme.colors.onSurface,
+                modifier = Modifier.cameraLabelTurn(), maxLines = 1)
         }
     }
 }
@@ -136,7 +137,7 @@ fun CameraStatusCapsule(
             text = locationText,
             style = WmTypography.labelMedium,
             color = WmViewfinderColors.overlayOn,
-            modifier = Modifier.weight(1f, fill = false),
+            modifier = Modifier.weight(1f, fill = false).cameraLabelTurn(),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -144,7 +145,8 @@ fun CameraStatusCapsule(
             Text(
                 text = timeBadge,
                 style = WmTypography.labelSmall,
-                color = WmViewfinderColors.overlayOnSecondary,
+                color = WmViewfinderColors.overlayOn,
+                modifier = Modifier.cameraLabelTurn(),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -156,16 +158,19 @@ fun CameraStatusCapsule(
 @Composable
 fun DragHintBubble(visible: Boolean, modifier: Modifier = Modifier) {
     if (!visible) return
-    val colors = WmTheme.colors
-    Text(
-        text = "拖动水印卡片可调整位置",
-        style = WmTypography.labelMedium,
-        color = colors.overlayOn,
+    Box(
         modifier = modifier
             .clip(RoundedCornerShape(WmRadius.full))
             .background(OverlayChip)
             .padding(horizontal = WmSpace.x3, vertical = WmSpace.x2),
-    )
+    ) {
+        Text(
+            text = "拖动水印卡片可调整位置",
+            style = WmTypography.labelMedium,
+            color = WmViewfinderColors.overlayOn,
+            modifier = Modifier.cameraLabelTurn(),
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -206,8 +211,8 @@ fun CaptureRow(
                 })
                 .size(WmSize.touchTarget)
                 .clip(RoundedCornerShape(WmRadius.medium))
-                .border(1.dp, Color.White, RoundedCornerShape(WmRadius.medium))
-                .background(OverlayChip)
+                .border(1.dp, WmTheme.colors.outline, RoundedCornerShape(WmRadius.medium))
+                .background(WmTheme.colors.surfaceVariant)
                 .combinedClickable(
                     role = Role.Button,
                     onClick = onOpenGallery,
@@ -228,7 +233,7 @@ fun CaptureRow(
                 Icon(
                     painter = painterResource(R.drawable.ic_ui_photo),
                     contentDescription = null,
-                    tint = WmViewfinderColors.overlayOnSecondary,
+                    tint = WmTheme.colors.onSurfaceVariant,
                     modifier = Modifier.size(WmSize.icon),
                 )
             }
@@ -254,6 +259,7 @@ fun ShutterButton(
     val view = LocalView.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val shutterColor = WmTheme.colors.onSurface
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.92f else 1f,
         animationSpec = tween(WmTheme.motion.short),
@@ -284,9 +290,9 @@ fun ShutterButton(
                 .size(minOf(WmSize.shutterRing, touchSize - 8.dp))
                 .graphicsLayer { scaleX = scale; scaleY = scale }
                 .alpha(if (enabled) 1f else 0.4f)
-                .border(3.dp, WmViewfinderColors.overlayOn, CircleShape)
+                .border(3.dp, shutterColor, CircleShape)
                 .padding(6.dp)
-                .background(WmViewfinderColors.overlayOn, CircleShape),
+                .background(shutterColor, CircleShape),
         )
     }
 }

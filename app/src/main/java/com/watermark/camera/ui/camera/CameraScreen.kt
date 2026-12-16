@@ -10,9 +10,12 @@ import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.provider.Settings
+import android.util.Rational
 import android.view.Surface
+import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.ViewPort
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -44,12 +47,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
@@ -89,7 +94,10 @@ fun CameraScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    CameraWindowBars()
+    val chromeColor = WmTheme.colors.surface
+    val configuration = LocalConfiguration.current
+    CameraWindowBars(lightNavigation = chromeColor.luminance() > .5f &&
+        configuration.screenWidthDp <= configuration.screenHeightDp)
     val state by viewModel.uiState.collectAsState()
     val feedback = rememberFeedbackState()
     var gridLines by remember(context) { mutableStateOf(UiPrefs.gridLines(context)) }
@@ -153,14 +161,10 @@ fun CameraScreen(
         }
     }
 
-    // CameraX 在绑定时以显示方向为目标，解码已应用 imageInfo.rotationDegrees。
-    // 同一取景窗口直接翻转 180° 时 Activity 不重建，只补偿这个差值。
-    val targetRotation = remember(previewView, cameraGranted) { rotation }
-    LaunchedEffect(rotation, targetRotation) {
-        viewModel.setDeviceOrientation(
-            if (kotlin.math.abs(rotation - targetRotation) == 2) OrientationHelper.DeviceOrientation.UPSIDE_DOWN
-            else OrientationHelper.DeviceOrientation.PORTRAIT
-        )
+    // CameraX handles the actual display orientation for preview and saves upright JPEGs.
+    // A display event updates the existing Preview instead of restarting the camera.
+    LaunchedEffect(rotation, previewView) {
+        if (previewView != null) viewModel.updatePreviewRotation(rotation)
     }
 
     androidx.lifecycle.compose.LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -172,7 +176,9 @@ fun CameraScreen(
     LaunchedEffect(previewView, cameraGranted) {
         val view = previewView
         if (view != null && cameraGranted) {
-            viewModel.startPreview(lifecycleOwner, view.surfaceProvider)
+            val displayRotation = view.display?.rotation ?: rotation
+            viewModel.updatePreviewRotation(displayRotation)
+            viewModel.startPreview(lifecycleOwner, view.surfaceProvider, view.cameraViewport(displayRotation))
         }
     }
     DisposableEffect(Unit) {
@@ -189,158 +195,167 @@ fun CameraScreen(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black)
-    ) {
-        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            val landscape = maxWidth > maxHeight
-            // The preview is measured against the whole window. Inset interactive elements,
-            // not the image: the transparent gesture indicator may overlay the picture.
-            val safeControls = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
-            val density = LocalDensity.current
-            val toolSafe = with(density) {
-                (if (landscape) safeControls.getLeft(density, LayoutDirection.Ltr)
-                else safeControls.getTop(density)).toDp()
-            }
-            val shutterSafe = with(density) {
-                (if (landscape) safeControls.getRight(density, LayoutDirection.Ltr)
-                else safeControls.getBottom(density)).toDp()
-            }
-            val chrome = cameraChromeBounds(
-                maxWidth.value, maxHeight.value, landscape,
-                toolsMin = 72f + toolSafe.value,
-                shutterMin = WmSize.controlRow.value + shutterSafe.value,
-            )
-            val toolBar = chrome.toolStrip.dp
-            val shutterBar = chrome.shutterStrip.dp
-            val inset = ((minOf(maxWidth, maxHeight) - 208.dp) / 2).coerceIn(0.dp, 24.dp)
-            val tools = if (landscape) {
-                Modifier.align(AbsoluteAlignment.CenterLeft)
-                    .fillMaxHeight().width(toolBar)
-                    .windowInsetsPadding(safeControls.only(WindowInsetsSides.Left + WindowInsetsSides.Vertical))
-                    .padding(vertical = inset)
-            } else {
-                Modifier.align(Alignment.TopCenter).fillMaxWidth().height(toolBar)
-                    .windowInsetsPadding(safeControls.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                    .padding(horizontal = inset)
-            }
-            val actions = if (landscape) {
-                Modifier.align(AbsoluteAlignment.CenterRight)
-                    .fillMaxHeight().width(shutterBar)
-                    .windowInsetsPadding(safeControls.only(WindowInsetsSides.Right + WindowInsetsSides.Vertical))
-                    .padding(vertical = inset)
-            } else {
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(shutterBar)
-                    .windowInsetsPadding(safeControls.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                    .padding(horizontal = inset)
-            }
-            val viewfinderContent: @Composable () -> Unit = {
-                Box(Modifier.fillMaxSize()) {
-                    CameraViewFinder(
-                        state = state,
-                        gridLines = gridLines,
-                        deviceOrientation = OrientationHelper.DeviceOrientation.PORTRAIT,
-                        onPreviewAttached = { previewView = it },
-                        onTapFocus = viewModel::tapToFocus,
-                        onDragPosition = { nx, ny, slot -> viewModel.applyLiveOverlayConfig(nx, ny, slot) },
-                        onCardClick = { editContent = true; panelOpen = true },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    CameraStatusCapsule(
-                        locationText = state.watermarkLocationText,
-                        timeBadge = state.timeBadge,
-                        onLocationClick = { placePanelOpen = true },
-                        modifier = Modifier.align(Alignment.TopCenter)
-                            .then(if (landscape) Modifier.windowInsetsPadding(safeControls.only(WindowInsetsSides.Top)) else Modifier)
-                            .padding(WmSpace.x2),
-                    )
-                    DragHintBubble(
-                        visible = state.dragHintVisible,
-                        modifier = Modifier.align(Alignment.Center),
-                    )
+    CameraLabelTurn(rotation) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(chromeColor)
+        ) {
+            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                val landscape = maxWidth > maxHeight
+                // The preview is measured against the whole window. Inset interactive elements,
+                // not the image: the transparent gesture indicator may overlay the picture.
+                val safeControls = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
+                val density = LocalDensity.current
+                val toolSafe = with(density) {
+                    (if (landscape) safeControls.getLeft(density, LayoutDirection.Ltr)
+                    else safeControls.getTop(density)).toDp()
                 }
-            }
-            // Rotate the control strips without assigning any extra width to zoom.
-            // Pin the preview to the shutter strip so its dial touches the black edge.
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                BoxWithConstraints(
-                    if (landscape) Modifier.fillMaxSize().padding(start = toolBar, end = shutterBar)
-                    else Modifier.fillMaxSize().padding(top = toolBar, bottom = shutterBar),
-                    contentAlignment = if (landscape) AbsoluteAlignment.CenterRight else Alignment.BottomCenter,
-                ) {
-                    val frame = cameraFrameBounds(maxWidth.value, maxHeight.value, landscape)
-                    if (frame.width > 0f && frame.height > 0f) {
-                        Box(Modifier.size(frame.width.dp, frame.height.dp)) {
-                            viewfinderContent()
-                            CameraZoomDial(
-                                ratio = state.zoomRatio,
-                                min = state.minZoom,
-                                max = state.maxZoom,
-                                onSelect = viewModel::setZoomRatio,
-                                modifier = Modifier.align(
-                                    if (landscape) AbsoluteAlignment.CenterRight else Alignment.BottomCenter
-                                ),
-                                vertical = landscape,
-                            )
+                val shutterSafe = with(density) {
+                    (if (landscape) safeControls.getRight(density, LayoutDirection.Ltr)
+                    else safeControls.getBottom(density)).toDp()
+                }
+                val chrome = cameraChromeBounds(
+                    maxWidth.value, maxHeight.value, landscape,
+                    toolsMin = 72f + toolSafe.value,
+                    shutterMin = WmSize.controlRow.value + shutterSafe.value,
+                )
+                val toolBar = chrome.toolStrip.dp
+                val shutterBar = chrome.shutterStrip.dp
+                val inset = ((minOf(maxWidth, maxHeight) - 208.dp) / 2).coerceIn(0.dp, 24.dp)
+                val tools = if (landscape) {
+                    Modifier.align(AbsoluteAlignment.CenterLeft)
+                        .fillMaxHeight().width(toolBar)
+                        .windowInsetsPadding(safeControls.only(WindowInsetsSides.Left + WindowInsetsSides.Vertical))
+                        .padding(vertical = inset)
+                } else {
+                    Modifier.align(Alignment.TopCenter).fillMaxWidth().height(toolBar)
+                        .windowInsetsPadding(safeControls.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                        .padding(horizontal = inset)
+                }
+                val actions = if (landscape) {
+                    Modifier.align(AbsoluteAlignment.CenterRight)
+                        .fillMaxHeight().width(shutterBar)
+                        .windowInsetsPadding(safeControls.only(WindowInsetsSides.Right + WindowInsetsSides.Vertical))
+                        .padding(vertical = inset)
+                } else {
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(shutterBar)
+                        .windowInsetsPadding(safeControls.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                        .padding(horizontal = inset)
+                }
+                val viewfinderContent: @Composable () -> Unit = {
+                    Box(Modifier.fillMaxSize()) {
+                        CameraViewFinder(
+                            state = state,
+                            gridLines = gridLines,
+                            deviceOrientation = OrientationHelper.DeviceOrientation.PORTRAIT,
+                            onPreviewAttached = { previewView = it },
+                            onTapFocus = viewModel::tapToFocus,
+                            onDragPosition = { nx, ny, slot -> viewModel.applyLiveOverlayConfig(nx, ny, slot) },
+                            onCardClick = { editContent = true; panelOpen = true },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        CameraStatusCapsule(
+                            locationText = state.watermarkLocationText,
+                            timeBadge = state.timeBadge,
+                            onLocationClick = { placePanelOpen = true },
+                            modifier = Modifier.align(Alignment.TopCenter)
+                                .then(if (landscape) Modifier.windowInsetsPadding(safeControls.only(WindowInsetsSides.Top)) else Modifier)
+                                .padding(WmSpace.x2),
+                        )
+                        DragHintBubble(
+                            visible = state.dragHintVisible,
+                            modifier = Modifier.align(Alignment.Center),
+                        )
+                    }
+                }
+                // Rotate the control strips without assigning any extra width to zoom.
+                // Pin the preview to the shutter strip so its dial touches the themed edge.
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    BoxWithConstraints(
+                        if (landscape) Modifier.fillMaxSize().padding(start = toolBar, end = shutterBar)
+                        else Modifier.fillMaxSize().padding(top = toolBar, bottom = shutterBar),
+                        contentAlignment = if (landscape) AbsoluteAlignment.CenterRight else Alignment.BottomCenter,
+                    ) {
+                        val frame = cameraFrameBounds(maxWidth.value, maxHeight.value, landscape)
+                        if (frame.width > 0f && frame.height > 0f) {
+                            Box(Modifier.size(frame.width.dp, frame.height.dp)) {
+                                viewfinderContent()
+                                CameraZoomDial(
+                                    ratio = state.zoomRatio,
+                                    min = state.minZoom,
+                                    max = state.maxZoom,
+                                    onSelect = viewModel::setZoomRatio,
+                                    modifier = Modifier.align(
+                                        if (landscape) AbsoluteAlignment.CenterRight else Alignment.BottomCenter
+                                    ),
+                                    vertical = landscape,
+                                )
+                            }
                         }
                     }
                 }
+                CameraTopControls(
+                    vertical = landscape,
+                    hasFlash = state.hasFlash,
+                    flashMode = state.flashMode,
+                    onToggleFlash = viewModel::toggleFlash,
+                    onOpenSettings = onOpenSettings,
+                    modifier = tools,
+                )
+                CaptureRow(
+                    vertical = landscape,
+                    recentUri = state.recentPhotoUri,
+                    canCapture = state.canCapture,
+                    onOpenGallery = {
+                        if (lifecycleOwner.lifecycle.currentState == Lifecycle.State.RESUMED) onOpenGallery()
+                    },
+                    onOpenRecent = { uri ->
+                        if (lifecycleOwner.lifecycle.currentState == Lifecycle.State.RESUMED) onOpenRecent(uri)
+                    },
+                    onCapture = { viewModel.capture(previewView?.display?.rotation ?: rotation) },
+                    onWatermark = { editContent = false; panelOpen = true },
+                    modifier = actions,
+                )
             }
-            CameraTopControls(
-                vertical = landscape,
-                hasFlash = state.hasFlash,
-                flashMode = state.flashMode,
-                onToggleFlash = viewModel::toggleFlash,
-                onOpenSettings = onOpenSettings,
-                modifier = tools,
-            )
-            CaptureRow(
-                vertical = landscape,
-                recentUri = state.recentPhotoUri,
-                canCapture = state.canCapture,
-                onOpenGallery = {
-                    if (lifecycleOwner.lifecycle.currentState == Lifecycle.State.RESUMED) onOpenGallery()
-                },
-                onOpenRecent = { uri ->
-                    if (lifecycleOwner.lifecycle.currentState == Lifecycle.State.RESUMED) onOpenRecent(uri)
-                },
-                onCapture = viewModel::capture,
-                onWatermark = { editContent = false; panelOpen = true },
-                modifier = actions,
+
+            if (state.progressVisible) {
+                WmOverlayProgress(
+                    progress = state.progress,
+                    label = state.progressLabel.ifEmpty { "正在保存" },
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            }
+
+            if (!cameraGranted) {
+                PermissionCard(
+                    onRequest = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            }
+
+            if (state.phase == CameraPhase.ERROR) {
+                ErrorCard(
+                    message = state.errorMessage ?: "相机启动失败",
+                    onRetry = {
+                        previewView?.let { view ->
+                            val displayRotation = view.display?.rotation ?: rotation
+                            viewModel.updatePreviewRotation(displayRotation)
+                            viewModel.startPreview(lifecycleOwner, view.surfaceProvider,
+                                view.cameraViewport(displayRotation), retry = true)
+                        }
+                    },
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            }
+
+            FeedbackHost(
+                state = feedback,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = WmSize.controlRow),
             )
         }
-
-        if (state.progressVisible) {
-            WmOverlayProgress(
-                progress = state.progress,
-                label = state.progressLabel.ifEmpty { "正在保存" },
-                modifier = Modifier.align(Alignment.Center),
-            )
-        }
-
-        if (!cameraGranted) {
-            PermissionCard(
-                onRequest = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                modifier = Modifier.align(Alignment.Center),
-            )
-        }
-
-        if (state.phase == CameraPhase.ERROR) {
-            ErrorCard(
-                message = state.errorMessage ?: "相机启动失败",
-                onRetry = { previewView?.let { viewModel.startPreview(lifecycleOwner, it.surfaceProvider, retry = true) } },
-                modifier = Modifier.align(Alignment.Center),
-            )
-        }
-
-        FeedbackHost(
-            state = feedback,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = WmSize.controlRow),
-        )
     }
 
     if (placePanelOpen) {
@@ -371,7 +386,14 @@ fun CameraScreen(
     }
 }
 
-/** 左右横屏直接翻转时 Configuration.orientation 不变，仍需交换物理两侧。 */
+/** Both use cases get the same 4:3 sensor crop, expressed in the current display frame. */
+private fun PreviewView.cameraViewport(rotation: Int): ViewPort? {
+    if (width <= 0 || height <= 0) return null
+    val ratio = if (width > height) Rational(4, 3) else Rational(3, 4)
+    return ViewPort.Builder(ratio, rotation).setScaleType(ViewPort.FILL_CENTER).build()
+}
+
+/** 左右横屏直接翻转时 Configuration.orientation 不变，仍需单独监听显示方向。 */
 @Composable
 private fun rememberDisplayRotation(): Int {
     val view = LocalView.current
@@ -458,22 +480,28 @@ private fun ErrorCard(message: String, onRetry: () -> Unit, modifier: Modifier =
 
 /** Keep this camera immersive without hiding the navigation gesture or affecting other pages. */
 @Composable
-private fun CameraWindowBars() {
+private fun CameraWindowBars(lightNavigation: Boolean) {
     val view = LocalView.current
     val owner = LocalLifecycleOwner.current
     val activity = remember(view) { view.context.findCameraActivity() }
+    val themedNavigation by rememberUpdatedState(lightNavigation)
     DisposableEffect(activity, view, owner) {
         val window = activity?.window ?: return@DisposableEffect onDispose {}
         val controller = WindowCompat.getInsetsController(window, view)
         val status = WindowInsetsCompat.Type.statusBars()
         var priorBehavior: Int? = null
         var priorLightNav = false
+        var priorRotationAnimation: Int? = null
         fun hide() {
             if (priorBehavior != null) return
             priorBehavior = controller.systemBarsBehavior
             priorLightNav = controller.isAppearanceLightNavigationBars
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            controller.isAppearanceLightNavigationBars = false
+            controller.isAppearanceLightNavigationBars = themedNavigation
+            val attrs = window.attributes
+            priorRotationAnimation = attrs.rotationAnimation
+            attrs.rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_JUMPCUT
+            window.attributes = attrs
             controller.hide(status)
         }
         fun restore() {
@@ -482,6 +510,12 @@ private fun CameraWindowBars() {
             controller.show(status)
             controller.systemBarsBehavior = behavior
             controller.isAppearanceLightNavigationBars = priorLightNav
+            priorRotationAnimation?.let { animation ->
+                val attrs = window.attributes
+                attrs.rotationAnimation = animation
+                window.attributes = attrs
+            }
+            priorRotationAnimation = null
         }
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -494,6 +528,13 @@ private fun CameraWindowBars() {
         onDispose {
             owner.lifecycle.removeObserver(observer)
             restore()
+        }
+    }
+    LaunchedEffect(activity, view, owner, lightNavigation) {
+        if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            activity?.window?.let { window ->
+                WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = lightNavigation
+            }
         }
     }
 }

@@ -15,7 +15,7 @@ import androidx.annotation.IntRange
  * @property displayName Human-readable name for UI.
  */
 sealed class CollageTemplate(
-    @IntRange(from = 2, to = 10) val maxPhotos: Int,
+    @IntRange(from = 2, to = 27) val maxPhotos: Int,
     val displayName: String
 ) {
 
@@ -38,7 +38,7 @@ sealed class CollageTemplate(
     data object Grid4 : CollageTemplate(4, "四宫格")
 
     /**
-     * 9-photo 3x3 grid layout.
+     * Three fixed columns, continuing to nine rows when needed.
      * ┌─────┬─────┬─────┐
      * │  1  │  2  │  3  │
      * ├─────┼─────┼─────┤
@@ -47,7 +47,7 @@ sealed class CollageTemplate(
      * │  7  │  8  │  9  │
      * └─────┴─────┴─────┘
      */
-    data object Grid9 : CollageTemplate(9, "九宫格")
+    data object Grid9 : CollageTemplate(27, "九宫格")
 
     /**
      * Vertical long strip layout.
@@ -65,7 +65,10 @@ sealed class CollageTemplate(
      */
     data object VerticalLong : CollageTemplate(10, "竖向长图")
 
+    data object Dense : CollageTemplate(10, "智能密排")
+
     companion object {
+        const val MAX_PHOTOS = 27
         /**
          * All available templates for UI display.
          *
@@ -92,6 +95,7 @@ private object TemplateRegistry {
         CollageTemplate.Grid2,
         CollageTemplate.Grid4,
         CollageTemplate.Grid9,
-        CollageTemplate.VerticalLong
+        CollageTemplate.VerticalLong,
+        CollageTemplate.Dense,
     )
 }

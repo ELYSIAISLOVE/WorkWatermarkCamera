@@ -3,12 +3,12 @@ package com.watermark.camera.ui.camera
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -26,10 +26,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.watermark.camera.data.model.TimeStyle
 import com.watermark.camera.data.model.WatermarkConfig
 import com.watermark.camera.data.model.WatermarkTemplate
 import com.watermark.camera.data.watermark.WatermarkRenderer
@@ -42,39 +42,28 @@ import java.util.GregorianCalendar
 @Composable
 internal fun WatermarkTemplatePicker(
     current: WatermarkTemplate,
-    timeStyle: TimeStyle,
     onSelect: (WatermarkTemplate) -> Unit,
 ) {
     val templates = remember { WatermarkTemplate.menuEntries() }
-    val colors = WatermarkSheetPalette
+    val colors = watermarkSheetPalette()
     BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
-        val compactLayout = maxWidth < 230.dp || LocalDensity.current.fontScale >= 1.3f
-        if (compactLayout) {
-            Column(verticalArrangement = Arrangement.spacedBy(WmSpace.x2)) {
-                templates.forEach { template ->
-                    TemplateCard(
-                        template, timeStyle, template == current, { onSelect(template) },
-                        Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-        } else {
-            // Keep the approved three-card strip. Extra templates don't push controls down.
-            val cardWidth = (maxWidth - WmSpace.x2 * 2f) / 3f
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(WmSpace.x2),
-            ) {
-                templates.forEach { template ->
-                    TemplateCard(template, timeStyle, template == current, { onSelect(template) },
-                        Modifier.width(cardWidth))
-                }
+        val cardCount = when {
+            maxWidth < 185.dp -> 1
+            maxWidth < 290.dp || LocalDensity.current.fontScale >= 1.3f -> 2
+            else -> 3
+        }
+        val cardWidth = (maxWidth - WmSpace.x2 * (cardCount - 1).toFloat()) / cardCount.toFloat()
+        val selected = current.activeDesign()
+        val scroll = rememberLazyListState(initialFirstVisibleItemIndex =
+            templates.indexOf(selected).coerceIn(0, templates.size - cardCount))
+        LazyRow(state = scroll, horizontalArrangement = Arrangement.spacedBy(WmSpace.x2)) {
+            items(templates, key = { it.name }) { template ->
+                TemplateCard(template, template == selected, { onSelect(template) }, Modifier.width(cardWidth))
             }
         }
     }
     Text(
-        text = if (current !in templates) "正在使用：${current.displayName}（旧版） · 缩略图为示例"
-            else "左右滑动看更多 · 实际效果请看取景框",
+        text = "共 10 款 · 缩略图为示例，实际效果请看取景框",
         style = WmTypography.labelMedium,
         color = colors.muted,
         modifier = Modifier.padding(top = WmSpace.x2),
@@ -84,23 +73,22 @@ internal fun WatermarkTemplatePicker(
 @Composable
 private fun TemplateCard(
     template: WatermarkTemplate,
-    timeStyle: TimeStyle,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier,
 ) {
-    val colors = WatermarkSheetPalette
+    val colors = watermarkSheetPalette()
     val shape = RoundedCornerShape(WmRadius.medium)
     Column(
         modifier = modifier
             .clip(shape)
             .background(if (selected) colors.selected else colors.surface)
-            .border(if (selected) 2.dp else 1.dp, if (selected) colors.accent else colors.outline, shape)
+            .border(if (selected) 2.dp else 1.dp, if (selected) colors.accentControl else colors.outline, shape)
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .padding(WmSpace.x2),
         verticalArrangement = Arrangement.spacedBy(WmSpace.x1),
     ) {
-        TemplateThumbnail(template, timeStyle)
+        TemplateThumbnail(template)
         Text(
             text = template.displayName,
             style = WmTypography.labelMedium,
@@ -108,34 +96,34 @@ private fun TemplateCard(
             maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         Text(
-            text = if (selected) "已选用" else when (template) {
-                WatermarkTemplate.PROPERTY_INSPECTION -> "突出时间"
-                WatermarkTemplate.DUTY -> "深色底卡"
-                WatermarkTemplate.ENGINEERING -> "突出日期"
-                else -> template.description
-            },
+            text = if (selected) "已选用" else template.description,
             style = WmTypography.labelMedium,
-            color = if (selected) colors.accent else colors.muted,
+            color = if (selected) colors.accentText else colors.muted,
             maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
 @Composable
-private fun TemplateThumbnail(template: WatermarkTemplate, timeStyle: TimeStyle) {
-    val renderer = remember { WatermarkRenderer() }
+private fun TemplateThumbnail(template: WatermarkTemplate) {
+    val context = LocalContext.current.applicationContext
+    val renderer = remember(context) { WatermarkRenderer(context) }
     // All tiles use the same fictional data; never show live location or stored notes here.
-    val sample = remember(template, timeStyle) {
+    val sample = remember(template) {
         WatermarkConfig(
             template = template,
-            timeStyle = timeStyle,
-            projectName = "巡检记录",
-            remark = "例行检查",
+            customTitle = when (template) {
+                WatermarkTemplate.B1_DATE_TAB, WatermarkTemplate.B3_FADE, WatermarkTemplate.B5_DIGITAL -> "现场记录"
+                WatermarkTemplate.A3_PAPER, WatermarkTemplate.A4_DOCUMENT, WatermarkTemplate.B2_INDUSTRIAL,
+                WatermarkTemplate.B4_WHITE_PIN -> "设备巡检"
+                else -> ""
+            },
+            showLocation = template in listOf(WatermarkTemplate.A2_GRADIENT, WatermarkTemplate.A6_LOCATION),
             transparency = 1f,
             useGyroscope = false,
         )
     }
-    val timeMs = remember { GregorianCalendar(2026, Calendar.JUNE, 18, 9, 41).timeInMillis }
+    val timeMs = remember { GregorianCalendar(2026, Calendar.DECEMBER, 17, 8, 42).timeInMillis }
     val metrics = remember(renderer, sample, timeMs) {
         renderer.measure(SAMPLE_WIDTH, SAMPLE_HEIGHT, sample, SAMPLE_LOCATION, timeMs)
     }
@@ -170,4 +158,4 @@ private fun TemplateThumbnail(template: WatermarkTemplate, timeStyle: TimeStyle)
 
 private const val SAMPLE_WIDTH = 960f
 private const val SAMPLE_HEIGHT = 720f
-private const val SAMPLE_LOCATION = "示例地点"
+private const val SAMPLE_LOCATION = "东莞 · 大朗"

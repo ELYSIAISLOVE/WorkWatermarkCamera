@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
+import android.view.Surface
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
@@ -17,6 +18,8 @@ import androidx.camera.core.MeteringPointFactory
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceOrientedMeteringPointFactory
 import androidx.camera.core.TorchState
+import androidx.camera.core.UseCaseGroup
+import androidx.camera.core.ViewPort
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
@@ -78,9 +81,18 @@ class CameraRepositoryImpl @Inject constructor(
     @Volatile
     private var isCapturing = false
 
+    // Kept when a provider is still starting, so the latest display choice wins at binding.
+    private var previewTargetRotation = Surface.ROTATION_0
+
+    override fun updatePreviewRotation(rotation: Int) {
+        previewTargetRotation = rotation
+        preview?.let { if (it.targetRotation != rotation) it.targetRotation = rotation }
+    }
+
     override suspend fun startPreview(
         lifecycleOwner: LifecycleOwner,
         previewSurface: Preview.SurfaceProvider,
+        viewport: ViewPort?,
         lensFacing: Int
     ): Result<Unit> = withContext(Dispatchers.Main) {
         try {
@@ -98,19 +110,25 @@ class CameraRepositoryImpl @Inject constructor(
 
             // Build use cases
             val cameraSelector = CameraXConfiguration.buildCameraSelector(lensFacing)
-            preview = CameraXConfiguration.buildPreview(currentAspectRatio)
+            preview = CameraXConfiguration.buildPreview(currentAspectRatio).apply {
+                targetRotation = previewTargetRotation
+            }
             imageCapture = CameraXConfiguration.buildImageCapture(currentAspectRatio)
 
             // Set preview surface
             preview?.setSurfaceProvider(previewSurface)
 
             // Bind to lifecycle
-            camera = provider.bindToLifecycle(
-                lifecycleOwner,
-                cameraSelector,
-                preview,
-                imageCapture
-            )
+            camera = if (viewport == null) {
+                provider.bindToLifecycle(lifecycleOwner, cameraSelector, preview, imageCapture)
+            } else {
+                val group = UseCaseGroup.Builder()
+                    .addUseCase(requireNotNull(preview))
+                    .addUseCase(requireNotNull(imageCapture))
+                    .setViewPort(viewport)
+                    .build()
+                provider.bindToLifecycle(lifecycleOwner, cameraSelector, group)
+            }
 
             _cameraState.value = CameraRepoState.Previewing
             Logger.i(TAG, "Camera preview started. Lens facing: $lensFacing")
@@ -138,7 +156,7 @@ class CameraRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun capturePhoto(): Result<ImageProxy> = withContext(Dispatchers.Main) {
+    override suspend fun capturePhoto(targetRotation: Int): Result<ImageProxy> = withContext(Dispatchers.Main) {
         if (isCapturing) {
             return@withContext Result.failure(Exception("正在处理中，请勿重复拍照"))
         }
@@ -156,6 +174,8 @@ class CameraRepositoryImpl @Inject constructor(
 
             val deferred = CompletableDeferred<ImageProxy>()
 
+            // A later display event must not change a queued capture's orientation.
+            if (capture.targetRotation != targetRotation) capture.targetRotation = targetRotation
             capture.takePicture(
                 cameraExecutor,
                 object : ImageCapture.OnImageCapturedCallback() {

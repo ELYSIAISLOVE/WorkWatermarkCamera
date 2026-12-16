@@ -148,6 +148,13 @@ class CollageEngine(
                 is CollageTemplate.Grid9 -> {
                     generateGridCollage(photoPaths, template, reportData, style)
                 }
+                is CollageTemplate.Dense -> {
+                    // Keep the legacy entry point on the same dense geometry as the editor.
+                    val context = checkNotNull(BitmapDecoder.appContext) { "No Android context for collage rendering" }
+                    val bitmap = renderCollageSheet(context, photoPaths, template, CollageFrame.PLAIN,
+                        CollageHeading(), emptyMap(), preview = false, spacing = style.spacingPx / 3f).bitmap
+                    CollageResult(bitmap, null, bitmap.width, bitmap.height, false)
+                }
                 is CollageTemplate.VerticalLong -> {
                     if (outputFile == null) {
                         return Result.failure(
@@ -196,7 +203,7 @@ class CollageEngine(
         val rows = when (template) {
             is CollageTemplate.Grid2 -> 1
             is CollageTemplate.Grid4 -> 2
-            is CollageTemplate.Grid9 -> 3
+            is CollageTemplate.Grid9 -> (photoPaths.size + 2) / 3
             else -> 1
         }
 
@@ -228,28 +235,12 @@ class CollageEngine(
                 throw IllegalStateException("无法解码图片: $path (${e.message})", e)
             }
             try {
-                // Scale and center-crop to cell
-                val scaled = scaleAndCenterCrop(sourceBitmap, cellWidth, cellHeight)
-                if (style.cornerRadiusPx > 0f) {
-                    // 圆角：裁剪后绘制，避免整图二次拷贝
-                    val save = canvas.save()
-                    val path2 = android.graphics.Path().apply {
-                        addRoundRect(
-                            android.graphics.RectF(
-                                left.toFloat(), top.toFloat(),
-                                (left + cellWidth).toFloat(), (top + cellHeight).toFloat()
-                            ),
-                            style.cornerRadiusPx, style.cornerRadiusPx,
-                            android.graphics.Path.Direction.CW
-                        )
-                    }
-                    canvas.clipPath(path2)
-                    canvas.drawBitmap(scaled, left.toFloat(), top.toFloat(), null)
-                    canvas.restoreToCount(save)
-                } else {
-                    canvas.drawBitmap(scaled, left.toFloat(), top.toFloat(), null)
-                }
-                if (scaled !== sourceBitmap) memoryManager.recycle(scaled)
+                val (w, h) = fitDimensions(sourceBitmap.width.toFloat(), sourceBitmap.height.toFloat(),
+                    cellWidth.toFloat(), cellHeight.toFloat())
+                val x = left + (cellWidth - w) / 2f
+                val y = top + (cellHeight - h) / 2f
+                canvas.drawBitmap(sourceBitmap, null, android.graphics.RectF(x, y, x + w, y + h),
+                    Paint(Paint.FILTER_BITMAP_FLAG))
             } finally {
                 memoryManager.recycle(sourceBitmap)
             }

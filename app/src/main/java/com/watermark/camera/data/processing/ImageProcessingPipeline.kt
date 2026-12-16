@@ -89,7 +89,7 @@ class ImageProcessingPipeline @Inject constructor(
 
             // Stage 3: Watermark
             Logger.i(TAG, "[$operationId] Stage 2/5: Applying watermark...")
-            val watermarkCanvas = com.watermark.camera.data.watermark.WatermarkCanvas()
+            val watermarkCanvas = com.watermark.camera.data.watermark.WatermarkCanvas(context)
             // CameraX 只按竖屏 Activity 转正；横拍需再按快门朝向转到重力正立。
             val decoded = sourceBitmap
             val extra = extraDegreesForGravity(deviceOrientation)
@@ -104,16 +104,11 @@ class ImageProcessingPipeline @Inject constructor(
                 decoded
             }
             sourceBitmap = upright
-            val saveConfig = if (watermarkConfig.useGyroscope) {
-                watermarkConfig.copy(
-                    position = com.watermark.camera.data.model.WatermarkPosition.BOTTOM_LEFT,
-                    customX = null,
-                    customY = null
-                )
-            } else watermarkConfig
+            // The upright raster and view share the same authoring plane. Keep the user's
+            // chosen corner/free-drag coordinates instead of resetting them on gyro-enabled devices.
             watermarkedBitmap = watermarkCanvas.drawWatermark(
                 sourceBitmap = upright,
-                config = saveConfig,
+                config = watermarkConfig,
                 locationStr = locationStr,
                 deviceOrientation = OrientationHelper.DeviceOrientation.PORTRAIT,
                 capturedAtMs = captureTimeMs,
