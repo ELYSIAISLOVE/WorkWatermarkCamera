@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -37,6 +38,7 @@ fun WmSliderRow(
     steps: Int = 0,
     enabled: Boolean = true,
     onValueChangeFinished: (() -> Unit)? = null,
+    fineStep: Float? = null,
 ) {
     val colors = WmTheme.colors
     Column(
@@ -63,24 +65,57 @@ fun WmSliderRow(
                 color = colors.onSurfaceVariant,
             )
         }
-        Slider(
-            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
-            onValueChange = onValueChange,
-            modifier = Modifier
-                .fillMaxWidth()
-                .semantics { contentDescription = "$title $valueText" },
-            enabled = enabled,
-            valueRange = valueRange,
-            steps = steps,
-            onValueChangeFinished = onValueChangeFinished,
-            colors = SliderDefaults.colors(
-                thumbColor = colors.primary,
-                activeTrackColor = colors.primary,
-                inactiveTrackColor = colors.surfaceVariant,
-                disabledThumbColor = colors.onSurfaceDisabled,
-                disabledActiveTrackColor = colors.outline,
-                disabledInactiveTrackColor = colors.surfaceVariant,
-            ),
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = if (fineStep == null) 48.dp else 56.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val current = value.coerceIn(valueRange.start, valueRange.endInclusive)
+            if (fineStep != null) {
+                FineStepButton("−", "减少$title", enabled && current > valueRange.start) {
+                    onValueChange((current - fineStep).coerceAtLeast(valueRange.start))
+                    onValueChangeFinished?.invoke()
+                }
+            }
+            Slider(
+                value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+                onValueChange = onValueChange,
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { contentDescription = "$title $valueText" },
+                enabled = enabled,
+                valueRange = valueRange,
+                steps = steps,
+                onValueChangeFinished = onValueChangeFinished,
+                colors = SliderDefaults.colors(
+                    thumbColor = colors.primary,
+                    activeTrackColor = colors.primary,
+                    inactiveTrackColor = colors.surfaceVariant,
+                    disabledThumbColor = colors.onSurfaceDisabled,
+                    disabledActiveTrackColor = colors.outline,
+                    disabledInactiveTrackColor = colors.surfaceVariant,
+                ),
+            )
+            if (fineStep != null) {
+                FineStepButton("+", "增加$title", enabled && current < valueRange.endInclusive) {
+                    onValueChange((current + fineStep).coerceAtMost(valueRange.endInclusive))
+                    onValueChangeFinished?.invoke()
+                }
+            }
+        }
     }
+}
+
+@Composable
+private fun FineStepButton(
+    symbol: String,
+    description: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.heightIn(min = WmSize.touchTarget)
+            .semantics { contentDescription = description },
+    ) { Text(symbol) }
 }

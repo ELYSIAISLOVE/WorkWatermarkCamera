@@ -64,7 +64,6 @@ private val OverlayChip = Color(0x99000000)
 @Composable
 fun CameraTopControls(
     vertical: Boolean,
-    portLeft: Boolean,
     hasFlash: Boolean,
     flashMode: FlashMode,
     onToggleFlash: () -> Unit,
@@ -79,7 +78,6 @@ fun CameraTopControls(
                 R.drawable.ic_camera_flash, flashLabel(flashMode), "闪光灯，点按切换",
                 onToggleFlash, Modifier.align(when {
                     !vertical -> Alignment.CenterStart
-                    portLeft -> Alignment.BottomCenter
                     else -> Alignment.TopCenter
                 }),
             )
@@ -88,7 +86,6 @@ fun CameraTopControls(
             R.drawable.ic_camera_settings, null, "设置", onOpenSettings,
             Modifier.align(when {
                 !vertical -> Alignment.CenterEnd
-                portLeft -> Alignment.TopCenter
                 else -> Alignment.BottomCenter
             }),
         )
@@ -182,15 +179,7 @@ fun ZoomChips(
     modifier: Modifier = Modifier,
     vertical: Boolean = false,
 ) {
-    if (max <= min + 0.05f) return
-    val options = remember(min, max) {
-        buildList {
-            add(1f)
-            if (max >= 2f) add(2f)
-            if (max >= 3f) add(3f)
-            add(max)
-        }.distinct().filter { it >= min - 0.05f && it <= max + 0.05f }
-    }
+    val options = remember(min, max) { zoomOptions(min, max) }
     if (options.size < 2) return
     val nearest = options.minByOrNull { kotlin.math.abs(it - ratio) } ?: 1f
     val chips: @Composable () -> Unit = {
@@ -208,6 +197,7 @@ fun ZoomChips(
         Column(
             modifier.verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
         ) { chips() }
     } else {
         Row(
@@ -220,7 +210,6 @@ fun ZoomChips(
 @Composable
 fun CaptureRow(
     vertical: Boolean,
-    portLeft: Boolean,
     recentUri: String?,
     canCapture: Boolean,
     onOpenGallery: () -> Unit,
@@ -246,8 +235,7 @@ fun CaptureRow(
             modifier = Modifier
                 .align(when {
                     !vertical -> Alignment.CenterStart
-                    portLeft -> Alignment.TopCenter
-                    else -> Alignment.BottomCenter
+                        else -> Alignment.BottomCenter
                 })
                 .size(WmSize.touchTarget)
                 .clip(RoundedCornerShape(WmRadius.medium))
@@ -277,7 +265,6 @@ fun CaptureRow(
             R.drawable.ic_camera_stamp, "水印", "选择水印样式", onWatermark,
             Modifier.align(when {
                 !vertical -> Alignment.CenterEnd
-                portLeft -> Alignment.BottomCenter
                 else -> Alignment.TopCenter
             }),
         )
@@ -336,6 +323,16 @@ internal fun flashLabel(mode: FlashMode): String = when (mode) {
     FlashMode.ON -> "开启"
     FlashMode.TORCH -> "常亮"
     FlashMode.OFF -> "关闭"
+}
+
+internal fun zoomOptions(min: Float, max: Float): List<Float> {
+    if (max <= min + 0.05f) return emptyList()
+    return buildList {
+        add(1f)
+        if (max >= 2f) add(2f)
+        if (max >= 3f) add(3f)
+        add(max)
+    }.distinct().filter { it >= min - 0.05f && it <= max + 0.05f }
 }
 
 internal fun formatZoom(ratio: Float): String {

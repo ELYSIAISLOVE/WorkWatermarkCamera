@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -61,7 +62,7 @@ import com.watermark.camera.util.OrientationHelper
 /**
  * P-01 相机页（docs/16 §4）。
  *
- * 取景区与两条控制栏分开。横屏沿手机物理短边排列，系统负责文字正立。
+ * 取景区与两条控制栏分开；横屏始终左边工具、右边快门。
  */
 @Composable
 fun CameraScreen(
@@ -164,27 +165,22 @@ fun CameraScreen(
     ) {
         BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             val landscape = maxWidth > maxHeight
-            val portLeft = rotation == Surface.ROTATION_270 || rotation == Surface.ROTATION_180
             val inset = ((minOf(maxWidth, maxHeight) - 208.dp) / 2).coerceIn(0.dp, 24.dp)
             val tools = if (landscape) {
-                Modifier.align(if (portLeft) AbsoluteAlignment.CenterRight else AbsoluteAlignment.CenterLeft)
+                Modifier.align(AbsoluteAlignment.CenterLeft)
                     .fillMaxHeight().width(88.dp).padding(vertical = inset)
             } else {
                 Modifier.align(Alignment.TopCenter).fillMaxWidth().height(72.dp).padding(horizontal = inset)
             }
             val actions = if (landscape) {
-                Modifier.align(if (portLeft) AbsoluteAlignment.CenterLeft else AbsoluteAlignment.CenterRight)
+                Modifier.align(AbsoluteAlignment.CenterRight)
                     .fillMaxHeight().width(WmSize.controlRow).padding(vertical = inset)
             } else {
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(WmSize.controlRow)
                     .padding(horizontal = inset)
             }
-            Box(
-                if (landscape) Modifier.fillMaxSize().padding(horizontal = WmSize.controlRow)
-                else Modifier.fillMaxSize().padding(top = 72.dp, bottom = WmSize.controlRow),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(Modifier.aspectRatio(if (landscape) 4f / 3f else 3f / 4f)) {
+            val viewfinderContent: @Composable () -> Unit = {
+                Box(Modifier.fillMaxSize()) {
                     CameraViewFinder(
                         state = state,
                         gridLines = false,
@@ -207,28 +203,56 @@ fun CameraScreen(
                     )
                 }
             }
+            BoxWithConstraints(
+                if (landscape) Modifier.fillMaxSize().padding(horizontal = WmSize.controlRow)
+                else Modifier.fillMaxSize().padding(top = 72.dp, bottom = WmSize.controlRow),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (landscape) {
+                    // 给纵排变焦键留单独一列，避免遮住取景画面和水印拖动区域。
+                    val zoomWidth = if (zoomOptions(state.minZoom, state.maxZoom).size > 1) 72.dp else 0.dp
+                    val previewHeight = minOf(maxHeight, (maxWidth - zoomWidth).coerceAtLeast(0.dp) * 0.75f)
+                    if (previewHeight > 0.dp) {
+                        Row(Modifier.height(previewHeight)) {
+                            Box(Modifier.fillMaxHeight().width(previewHeight * (4f / 3f))) {
+                                viewfinderContent()
+                            }
+                            if (zoomWidth > 0.dp) {
+                                ZoomChips(
+                                    ratio = state.zoomRatio,
+                                    min = state.minZoom,
+                                    max = state.maxZoom,
+                                    onSelect = viewModel::setZoomRatio,
+                                    vertical = true,
+                                    modifier = Modifier.fillMaxHeight().width(zoomWidth),
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Box(Modifier.aspectRatio(3f / 4f)) { viewfinderContent() }
+                }
+            }
             CameraTopControls(
                 vertical = landscape,
-                portLeft = portLeft,
                 hasFlash = state.hasFlash,
                 flashMode = state.flashMode,
                 onToggleFlash = viewModel::toggleFlash,
                 onOpenSettings = onOpenSettings,
                 modifier = tools,
             ) {
-                ZoomChips(
-                    ratio = state.zoomRatio,
-                    min = state.minZoom,
-                    max = state.maxZoom,
-                    onSelect = viewModel::setZoomRatio,
-                    vertical = landscape,
-                    modifier = if (landscape) Modifier.padding(vertical = 64.dp)
-                        else Modifier.padding(horizontal = 64.dp),
-                )
+                if (!landscape) {
+                    ZoomChips(
+                        ratio = state.zoomRatio,
+                        min = state.minZoom,
+                        max = state.maxZoom,
+                        onSelect = viewModel::setZoomRatio,
+                        modifier = Modifier.padding(horizontal = 64.dp),
+                    )
+                }
             }
             CaptureRow(
                 vertical = landscape,
-                portLeft = portLeft,
                 recentUri = state.recentPhotoUri,
                 canCapture = state.canCapture,
                 onOpenGallery = {

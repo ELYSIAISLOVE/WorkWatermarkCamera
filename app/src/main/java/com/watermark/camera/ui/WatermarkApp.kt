@@ -1,8 +1,12 @@
 package com.watermark.camera.ui
 
+import android.app.Activity
+import android.content.pm.ActivityInfo
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.navigation.NavController
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -31,6 +35,18 @@ fun WatermarkApp(navController: NavHostController = rememberNavController()) {
     val context = LocalContext.current
     val startDestination = remember {
         if (UiPrefs.onboardingSeen(context)) Routes.CAMERA else Routes.ONBOARDING
+    }
+
+    val activity = context as? Activity
+    DisposableEffect(navController, activity) {
+        val listener = NavController.OnDestinationChangedListener { _, destination, _ ->
+            val orientation = orientationForRoute(destination.route)
+            if (activity != null && activity.requestedOrientation != orientation) {
+                activity.requestedOrientation = orientation
+            }
+        }
+        navController.addOnDestinationChangedListener(listener)
+        onDispose { navController.removeOnDestinationChangedListener(listener) }
     }
 
     NavHost(navController = navController, startDestination = startDestination) {
@@ -106,4 +122,10 @@ fun WatermarkApp(navController: NavHostController = rememberNavController()) {
             AboutScreen(onBack = { navController.popBackStack() })
         }
     }
+}
+
+
+internal fun orientationForRoute(route: String?): Int = when (route) {
+    Routes.GALLERY, Routes.VIEWER, Routes.COLLAGE -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    else -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
 }
