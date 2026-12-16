@@ -141,22 +141,20 @@ fun SettingsScreen(
                 WmSectionHeader(title = "时间与定位")
                 WmListRow(
                     title = "可信时间",
-                    subtitle = "拍摄时间以锚定时钟写入照片",
+                    subtitle = "拍摄时自动记录当前时间来源",
                     value = state.timeBadge.ifEmpty { "—" },
                     leading = painterResource(R.drawable.ic_ui_verify),
                 )
                 WmDivider()
                 WmListRow(
                     title = "时间来源",
-                    value = state.timeSourceLabel.ifEmpty { "设备时钟" },
+                    value = state.timeSourceLabel.ifEmpty { "设备时间（未校准）" },
                 )
                 WmDivider()
                 WmListRow(
-                    title = "立即校时",
-                    subtitle = if (state.isSyncingTime) "正在同步…" else "联网后校准设备时钟偏差",
+                    title = "自动校时",
+                    subtitle = if (state.isSyncingTime) "正在自动校时…" else "使用时联网自动校准，不修改手机系统时间",
                     leading = painterResource(R.drawable.ic_ui_redo),
-                    onClick = if (state.isSyncingTime) null else viewModel::syncTime,
-                    enabled = !state.isSyncingTime,
                 )
                 WmDivider()
                 WmListRow(

@@ -14,9 +14,9 @@ class WatermarkConfigTest {
                 WatermarkTemplate.DUTY,
                 WatermarkTemplate.ENGINEERING,
             ),
-            WatermarkTemplate.menuEntries(),
+            WatermarkTemplate.menuEntries().take(3),
         )
-        assertEquals(listOf("日常", "现场", "轻量"), WatermarkTemplate.menuEntries().map { it.displayName })
+        assertEquals(listOf("日常", "现场", "轻量"), WatermarkTemplate.menuEntries().take(3).map { it.displayName })
     }
 
     @Test

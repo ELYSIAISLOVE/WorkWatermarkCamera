@@ -36,7 +36,7 @@ class ProcessPhotoUseCase @Inject constructor(
     private val memoryManager: MemoryManager,
     private val databaseRepository: DatabaseRepository,
     @com.watermark.camera.di.IoDispatcher dispatcher: CoroutineDispatcher
-) : UseCase<ProcessPhotoUseCase.Params, Uri>(dispatcher) {
+) : UseCase<ProcessPhotoUseCase.Params, ProcessPhotoUseCase.SavedPhoto>(dispatcher) {
 
     companion object {
         private const val TAG = "ProcessPhotoUC"
@@ -55,12 +55,14 @@ class ProcessPhotoUseCase @Inject constructor(
         val trustedTime: TrustedTime? = null
     )
 
+    data class SavedPhoto(val uri: Uri, val exifWritten: Boolean, val indexed: Boolean)
+
     private val _processingState = MutableStateFlow<com.watermark.camera.domain.model.ProcessingState>(
         com.watermark.camera.domain.model.ProcessingState.Idle
     )
     val processingState: Flow<com.watermark.camera.domain.model.ProcessingState> = _processingState.asStateFlow()
 
-    override suspend fun execute(params: Params): Result<Uri> {
+    override suspend fun execute(params: Params): Result<SavedPhoto> {
         val startTime = System.currentTimeMillis()
         memoryManager.resetPeak()
 
@@ -90,15 +92,15 @@ class ProcessPhotoUseCase @Inject constructor(
 
             val saveResult = pipeline.save(processedPhoto)
 
-            val uri = saveResult.getOrElse { error ->
+            val published = saveResult.getOrElse { error ->
                 _processingState.value = com.watermark.camera.domain.model.ProcessingState.Error(
                     stage = "save",
                     exception = error
                 )
-                // Ensure bitmap is cleaned up even on save failure
-                memoryManager.recycle(processedPhoto.bitmap)
                 return Result.failure(error)
             }
+
+            val uri = published.uri
 
             // Stage 3: Index in local database
             _processingState.value = com.watermark.camera.domain.model.ProcessingState.Indexing
@@ -110,15 +112,15 @@ class ProcessPhotoUseCase @Inject constructor(
                 width = processedPhoto.metadata.width,
                 height = processedPhoto.metadata.height,
                 hasWatermark = true,
-                hasExifVerification = true,
+                hasExifVerification = published.exifWritten,
                 latitude = processedPhoto.metadata.latitude,
                 longitude = processedPhoto.metadata.longitude,
                 watermarkConfigJson = processedPhoto.metadata.watermarkConfigJson
             )
-            databaseRepository.insertPhoto(photoEntity)
+            val indexed = databaseRepository.insertPhoto(photoEntity)
                 .onFailure { error ->
                     Logger.w(TAG, "Database indexing failed (non-critical): ${error.message}")
-                }
+                }.isSuccess
 
             // Success
             val totalTime = System.currentTimeMillis() - startTime
@@ -131,7 +133,7 @@ class ProcessPhotoUseCase @Inject constructor(
             )
 
             Logger.i(TAG, "Photo processed, saved, and indexed: $uri in ${totalTime}ms")
-            Result.success(uri)
+            Result.success(SavedPhoto(uri, published.exifWritten, indexed))
 
         } catch (e: Exception) {
             Logger.e(TAG, "Processing failed", e)

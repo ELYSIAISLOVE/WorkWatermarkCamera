@@ -1,10 +1,11 @@
 package com.watermark.camera.ui.gallery
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -28,18 +30,22 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -52,13 +58,17 @@ import com.watermark.camera.ui.common.FeedbackHost
 import com.watermark.camera.ui.common.rememberFeedbackState
 import com.watermark.camera.ui.common.rememberPhotoThumbnail
 import com.watermark.camera.ui.design.WmTheme
-import com.watermark.camera.ui.design.components.WmIconButton
+import com.watermark.camera.ui.design.components.WmSegmented
 import com.watermark.camera.ui.design.components.WmSecondaryButton
 import com.watermark.camera.ui.design.components.WmEmptyState
 import com.watermark.camera.ui.design.components.WmTopBar
 import com.watermark.camera.ui.design.tokens.WmSize
 import com.watermark.camera.ui.design.tokens.WmSpace
 import com.watermark.camera.ui.design.tokens.WmTypography
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * P-02 相册页（docs/16 §4）。
@@ -70,12 +80,14 @@ import com.watermark.camera.ui.design.tokens.WmTypography
 fun GalleryScreen(
     consumeDeletedUri: () -> String?,
     onBack: () -> Unit,
-    onOpenViewer: (String) -> Unit,
+    onOpenViewer: (String, GalleryDateFilter) -> Unit,
     onSendToCollage: (List<String>) -> Unit,
     viewModel: GalleryViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
     val feedback = rememberFeedbackState()
+    val viewerCallback by rememberUpdatedState(onOpenViewer)
+    val dateFilter by rememberUpdatedState(state.dateFilter)
     val confirmed = state.selectedUris
     val deletion = androidx.compose.runtime.key(confirmed) { rememberDeleteRequest() }
     val gridState = rememberLazyGridState()
@@ -89,13 +101,15 @@ fun GalleryScreen(
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
             when (event) {
-                is GalleryUiEvent.OpenViewer -> onOpenViewer(event.uri)
+                is GalleryUiEvent.OpenViewer -> viewerCallback(event.uri, dateFilter)
                 is GalleryUiEvent.SendToCollage -> onSendToCollage(event.uris)
                 is GalleryUiEvent.Message ->
                     if (event.isError) feedback.error(event.text) else feedback.show(event.text)
             }
         }
     }
+
+    LaunchedEffect(state.dateFilter) { gridState.scrollToItem(0) }
 
     LaunchedEffect(gridState, state.hasMore, state.isLoading) {
         snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
@@ -117,14 +131,20 @@ fun GalleryScreen(
                 onBack = if (state.selectionMode) viewModel::clearSelection else onBack,
                 subtitle = if (state.selectionMode) null else "共 ${state.totalCount} 张",
                 actions = {
-                    WmIconButton(
-                        icon = painterResource(R.drawable.ic_ui_collage),
-                        contentDescription = "拼图",
+                    TextButton(
                         onClick = viewModel::sendSelectionToCollage,
-                        enabled = state.selectedCount >= 2,
-                    )
+                        enabled = !state.selectionMode || state.selectedCount >= 2,
+                    ) { Text("拼图") }
                 },
             )
+
+            Column(Modifier.fillMaxWidth().padding(horizontal = WmSpace.x4, vertical = WmSpace.x2)) {
+                    WmSegmented(
+                        options = GalleryDateFilter.entries.map { it.label },
+                        selectedIndex = state.dateFilter.ordinal,
+                        onSelect = { index -> GalleryDateFilter.entries.getOrNull(index)?.let(viewModel::setDateFilter) },
+                    )
+            }
 
             when {
                 state.isLoading && state.items.isEmpty() -> {
@@ -137,10 +157,13 @@ fun GalleryScreen(
                     Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
                         WmEmptyState(
                             icon = painterResource(R.drawable.ic_ui_photo),
-                            title = "还没有照片",
-                            message = "拍摄后的照片会按时间顺序出现在这里。",
-                            actionLabel = "返回拍摄",
-                            onAction = onBack,
+                            title = if (state.dateFilter == GalleryDateFilter.ALL) "还没有照片" else "这个日期范围没有照片",
+                            message = if (state.dateFilter == GalleryDateFilter.ALL) "拍摄后的照片会按时间顺序出现在这里。" else "您可以切回全部照片。",
+                            actionLabel = if (state.dateFilter == GalleryDateFilter.ALL) "返回拍摄" else "查看全部",
+                            onAction = {
+                                if (state.dateFilter == GalleryDateFilter.ALL) onBack()
+                                else viewModel.setDateFilter(GalleryDateFilter.ALL)
+                            },
                         )
                     }
                 }
@@ -149,7 +172,10 @@ fun GalleryScreen(
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(state.columns),
                         state = gridState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().dragSelectPhotos(gridState, viewModel),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                            bottom = if (state.selectionMode) 92.dp else 0.dp,
+                        ),
                         horizontalArrangement = Arrangement.spacedBy(WmSize.galleryGap),
                         verticalArrangement = Arrangement.spacedBy(WmSize.galleryGap),
                     ) {
@@ -165,7 +191,7 @@ fun GalleryScreen(
                                         viewModel.open(item.uri)
                                     }
                                 },
-                                onLongClick = { viewModel.enterSelection(item.uri) },
+                                onSelect = { viewModel.enterSelection(item.uri) },
                             )
                         }
                         if (state.isLoadingMore) {
@@ -217,14 +243,13 @@ fun GalleryScreen(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PhotoCell(
     item: GalleryItem,
     selectionMode: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    onSelect: () -> Unit,
 ) {
     val colors = WmTheme.colors
     val bitmap = rememberPhotoThumbnail(item.filePath)
@@ -232,8 +257,9 @@ private fun PhotoCell(
         modifier = Modifier
             .aspectRatio(1f)
             .background(colors.surfaceRaised)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .clickable(onClick = onClick)
             .semantics(mergeDescendants = true) {
+                onLongClick(label = "选择照片") { onSelect(); true }
                 contentDescription = item.fileName
                 if (selectionMode) {
                     this.selected = selected
@@ -311,6 +337,80 @@ private fun SelectionBar(
                 onClick = onCancel,
                 modifier = Modifier.weight(1f),
             )
+        }
+    }
+}
+
+/** Long press selects the first tile; continuing the same gesture paints over adjacent tiles. */
+private fun Modifier.dragSelectPhotos(
+    grid: LazyGridState,
+    viewModel: GalleryViewModel,
+) = pointerInput(grid) {
+    val edge = 48.dp.toPx()
+    val scrollSpeed = 10.dp.toPx()
+    coroutineScope {
+        var finger: Offset? = null
+        var scrolling: Job? = null
+        var anchor: Int? = null
+
+        fun hit(from: Offset, to: Offset): Int? =
+            grid.layoutInfo.visibleItemsInfo.mapNotNull { tile ->
+                if (tile.key !is String) return@mapNotNull null
+                val entry = galleryTileEntry(
+                    from.x, from.y, to.x, to.y,
+                    tile.offset.x.toFloat(), tile.offset.y.toFloat(),
+                    (tile.offset.x + tile.size.width).toFloat(), (tile.offset.y + tile.size.height).toFloat(),
+                )
+                if (entry == null) null else entry to tile.index
+            }.maxByOrNull { it.first }?.second
+
+        fun extend(from: Offset, to: Offset) {
+            val start = anchor ?: return
+            val target = hit(to, to) ?: hit(from, to) ?: return
+            viewModel.extendDragSelection(start, target)
+        }
+
+        fun finish() {
+            finger = null
+            scrolling?.cancel()
+            scrolling = null
+            anchor = null
+            viewModel.finishDragSelection()
+        }
+
+        detectDragGesturesAfterLongPress(
+            onDragStart = { at ->
+                finish()
+                val index = hit(at, at) ?: return@detectDragGesturesAfterLongPress
+                anchor = index
+                finger = at
+                viewModel.beginDragSelection(index)
+                scrolling = launch {
+                    while (true) {
+                        delay(16)
+                        val position = finger ?: break
+                        val bottom = (grid.layoutInfo.viewportEndOffset - grid.layoutInfo.afterContentPadding).toFloat()
+                        val speed = when {
+                            position.y < edge ->
+                                -scrollSpeed * ((edge - position.y) / edge).coerceIn(0f, 1f)
+                            position.y > bottom - edge ->
+                                scrollSpeed * ((position.y - bottom + edge) / edge).coerceIn(0f, 1f)
+                            else -> 0f
+                        }
+                        if (speed != 0f && grid.scrollBy(speed) != 0f) {
+                            val target = position.copy(y = position.y.coerceIn(0f, (bottom - 1).coerceAtLeast(0f)))
+                            extend(target, target)
+                        }
+                    }
+                }
+            },
+            onDragEnd = ::finish,
+            onDragCancel = ::finish,
+        ) { change, _ ->
+            val position = change.position
+            extend(finger ?: position, position)
+            finger = position
+            change.consume()
         }
     }
 }

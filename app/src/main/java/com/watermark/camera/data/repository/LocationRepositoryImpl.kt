@@ -279,8 +279,10 @@ class LocationRepositoryImpl @Inject constructor(
             val address = Geocoder(context, Locale.getDefault())
                 .getFromLocation(location.latitude, location.longitude, 1)?.firstOrNull()
             val text = address?.let {
-                listOfNotNull(it.adminArea, it.locality, it.subLocality, it.thoroughfare)
-                    .distinct().joinToString("").ifBlank { it.getAddressLine(0).orEmpty() }
+                it.getAddressLine(0).orEmpty().trim().ifBlank {
+                    listOfNotNull(it.adminArea, it.locality, it.subLocality, it.thoroughfare, it.subThoroughfare)
+                        .filter { it.isNotBlank() }.distinct().joinToString("")
+                }
             }
             when {
                 text.isNullOrBlank() -> location.coordinates()
@@ -303,7 +305,8 @@ class LocationRepositoryImpl @Inject constructor(
             provider = if (bds) "beidou" else (provider ?: "fused"),
             timestamp = time,
             constellations = getConstellationLabel(),
-            beidouUsed = bds
+            beidouUsed = bds,
+            elapsedRealtimeNanos = elapsedRealtimeNanos.takeIf { it > 0L },
         )
     }
 

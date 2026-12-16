@@ -12,11 +12,17 @@ import com.watermark.camera.domain.repository.StorageRepository
 import com.watermark.camera.domain.repository.VerificationResult
 import com.watermark.camera.ui.common.PhotoLocator
 import com.watermark.camera.ui.navigation.Routes
+import com.watermark.camera.ui.gallery.GalleryDateFilter
+import com.watermark.camera.ui.gallery.galleryDateRange
 import com.watermark.camera.util.Logger
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -37,7 +43,7 @@ import kotlinx.coroutines.withContext
 @HiltViewModel
 class PhotoViewerViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
     private val databaseRepository: DatabaseRepository,
     private val metadataRepository: MetadataRepository,
     private val storageRepository: StorageRepository,
@@ -46,12 +52,16 @@ class PhotoViewerViewModel @Inject constructor(
 
     private companion object {
         const val TAG = "PhotoViewerVM"
+        const val CURRENT_URI = "currentViewerUri"
     }
 
     // Navigation 已解码路由参数，保留 file:// 自身的转义序列以匹配 Room 原始键。
-    private val uri: String = savedStateHandle.get<String>(Routes.ARG_URI).orEmpty()
+    private val initialUri = savedStateHandle.get<String>(Routes.ARG_URI).orEmpty()
+    private val filter = savedStateHandle.get<String>(Routes.ARG_FILTER)?.let { name ->
+        GalleryDateFilter.entries.firstOrNull { it.name == name }
+    }
 
-    private val _uiState = MutableStateFlow(PhotoViewerUiState(uri = uri))
+    private val _uiState = MutableStateFlow(PhotoViewerUiState(uri = savedStateHandle.get<String>(CURRENT_URI) ?: initialUri))
     val uiState: StateFlow<PhotoViewerUiState> = _uiState.asStateFlow()
 
     private val _events = MutableSharedFlow<PhotoViewerUiEvent>(
@@ -61,107 +71,119 @@ class PhotoViewerViewModel @Inject constructor(
     )
     val events: Flow<PhotoViewerUiEvent> = _events.asSharedFlow()
 
-    private var deleting = false
+    private var browserOrder = emptyList<String>()
+    private var loadJob: Job? = null
+    private var verificationJob: Job? = null
+    private var orderJob: Job? = null
 
     fun load() {
-        if (deleting) return
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true) }
-            val available = withContext(Dispatchers.IO) {
-                runCatching { media.visible(listOf(uri)).isNotEmpty() }.getOrDefault(false)
+        refreshOrder()
+        loadPhoto(_uiState.value.uri)
+    }
+
+    private fun refreshOrder() {
+        val dateFilter = filter ?: return
+        orderJob?.cancel()
+        orderJob = viewModelScope.launch {
+            try {
+                val range = galleryDateRange(dateFilter)
+                browserOrder = if (range == null) databaseRepository.visibleUris()
+                    else databaseRepository.visibleUrisBetween(range.first, range.second)
+                _uiState.update { it.withNeighbors() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.w(TAG, "viewer order unavailable: ${e.message}")
             }
-            if (!available) {
-                _uiState.value = PhotoViewerUiState(uri = uri, isLoading = false, missing = true)
-                return@launch
-            }
-            val entity = withContext(Dispatchers.IO) {
-                runCatching { databaseRepository.getPhotoByUri(uri) }.getOrNull()
-            }
-            if (entity == null) {
-                // 拼图结果只写媒体库、不入 photos 表：这里按 uri 直接解析出文件路径，
-                // 让结果页仍然能看图/分享/删除，只是不显示证据校验（本来就没有 WC1 自验码）。
-                val fallbackPath = withContext(Dispatchers.IO) { PhotoLocator.resolve(appContext, uri) }
-                if (fallbackPath == null) {
-                    _uiState.value = PhotoViewerUiState(uri = uri, isLoading = false, missing = true)
-                    return@launch
-                }
-                _uiState.update {
-                    it.copy(
-                        filePath = fallbackPath,
-                        fileName = PhotoLocator.displayName(appContext, uri),
-                        timestamp = 0L,
-                        width = 0,
-                        height = 0,
-                        isLoading = false,
-                        missing = false,
-                        verification = VerificationUi.Unverified,
-                    )
-                }
-                loadMetadata()
-                return@launch
-            }
-            val resolvedPath = withContext(Dispatchers.IO) {
-                PhotoLocator.resolve(appContext, entity.uri, entity.filePath)
-            }
-            _uiState.update {
-                it.copy(
-                    filePath = resolvedPath,
-                    fileName = entity.fileName,
-                    timestamp = entity.timestamp,
-                    width = entity.width,
-                    height = entity.height,
-                    latitude = entity.latitude,
-                    longitude = entity.longitude,
-                    isLoading = false,
-                    missing = resolvedPath == null,
-                    verification = if (entity.hasExifVerification) {
-                        VerificationUi.Checking
-                    } else {
-                        VerificationUi.Unverified
-                    },
-                )
-            }
-            loadMetadata()
-            verify()
         }
     }
 
-    private suspend fun loadMetadata() {
-        val parsed = runCatching { Uri.parse(uri) }.getOrNull() ?: return
-        runCatching { metadataRepository.readExif(parsed) }
-            .onSuccess { result ->
-                result.onSuccess { meta -> _uiState.update { it.copy(metadata = meta) } }
-            }
-            .onFailure { Logger.w(TAG, "readExif failed: ${it.message}") }
+    private fun PhotoViewerUiState.withNeighbors(): PhotoViewerUiState {
+        val index = browserOrder.indexOf(uri)
+        return copy(hasPrevious = index > 0, hasNext = index >= 0 && index < browserOrder.lastIndex)
     }
 
-    fun verify() {
-        if (_uiState.value.verification is VerificationUi.Unverified) return
-        val parsed = runCatching { Uri.parse(uri) }.getOrNull() ?: return
-        viewModelScope.launch {
-            _uiState.update { it.copy(verification = VerificationUi.Checking) }
-            val outcome = runCatching { metadataRepository.verifyIntegrity(parsed) }
-            outcome.onSuccess { result ->
-                result.onSuccess { value ->
-                    val ui = when (value) {
-                        is VerificationResult.Authentic ->
-                            VerificationUi.Authentic("照片时间校验通过")
-                        is VerificationResult.Tampered -> VerificationUi.Tampered(value.reason)
-                        is VerificationResult.Failed -> VerificationUi.Failed(value.reason)
-                    }
-                    _uiState.update { it.copy(verification = ui) }
-                }.onFailure { error ->
-                    Logger.w(TAG, "verifyIntegrity failed: ${error.message}")
-                    _uiState.update {
-                        it.copy(verification = VerificationUi.Failed(error.message ?: "校验失败"))
-                    }
+    fun move(fromUri: String, step: Int) {
+        val current = _uiState.value
+        if (current.uri != fromUri || current.isDeleting) return
+        val next = adjacentViewerUri(browserOrder, current.uri, step) ?: return
+        loadPhoto(next)
+    }
+
+    private fun loadPhoto(uri: String) {
+        val current = _uiState.value
+        if (current.isDeleting) return
+        loadJob?.cancel()
+        verificationJob?.cancel()
+        savedStateHandle[CURRENT_URI] = uri
+        _uiState.value = PhotoViewerUiState(uri = uri, chromeVisible = current.chromeVisible).withNeighbors()
+        loadJob = viewModelScope.launch {
+            val photo = try {
+                withContext(Dispatchers.IO) {
+                    if (media.visible(listOf(uri)).isEmpty()) return@withContext null
+                    val entity = databaseRepository.getPhotoByUri(uri)
+                    val path = PhotoLocator.resolve(appContext, uri, entity?.filePath) ?: return@withContext null
+                    PhotoViewerUiState(
+                        uri = uri,
+                        filePath = path,
+                        fileName = entity?.fileName ?: PhotoLocator.displayName(appContext, uri),
+                        timestamp = entity?.timestamp ?: 0L,
+                        width = entity?.width ?: 0,
+                        height = entity?.height ?: 0,
+                        latitude = entity?.latitude,
+                        longitude = entity?.longitude,
+                        isLoading = false,
+                        verification = if (entity?.hasExifVerification == true) VerificationUi.Checking else VerificationUi.Unverified,
+                    )
                 }
-            }.onFailure { error ->
-                Logger.e(TAG, "verifyIntegrity threw", error)
-                _uiState.update {
-                    it.copy(verification = VerificationUi.Failed(error.message ?: "校验异常"))
-                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.w(TAG, "photo unavailable: ${e.message}")
+                null
             }
+            if (_uiState.value.uri != uri) return@launch
+            _uiState.update { state ->
+                (photo ?: PhotoViewerUiState(uri = uri, isLoading = false, missing = true))
+                    .copy(chromeVisible = state.chromeVisible)
+                    .withNeighbors()
+            }
+            if (photo == null) return@launch
+            verify(uri)
+            try {
+                metadataRepository.readExif(Uri.parse(uri)).onSuccess { metadata ->
+                    coroutineContext.ensureActive()
+                    _uiState.update { if (it.uri == uri) it.copy(metadata = metadata) else it }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.w(TAG, "readExif failed: ${e.message}")
+            }
+        }
+    }
+
+    fun verify(uri: String) {
+        val state = _uiState.value
+        if (state.uri != uri || state.isLoading || state.missing || state.isDeleting ||
+            state.verification is VerificationUi.Unverified) return
+        verificationJob?.cancel()
+        verificationJob = viewModelScope.launch {
+            _uiState.update { if (it.uri == uri) it.copy(verification = VerificationUi.Checking) else it }
+            val verification = try {
+                when (val result = metadataRepository.verifyIntegrity(Uri.parse(uri)).getOrThrow()) {
+                    is VerificationResult.Authentic -> VerificationUi.Authentic("照片内时间记录一致")
+                    is VerificationResult.Tampered -> VerificationUi.Tampered(result.reason)
+                    is VerificationResult.Failed -> VerificationUi.Failed(result.reason)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.w(TAG, "verifyIntegrity failed: ${e.message}")
+                VerificationUi.Failed(e.message ?: "校验异常")
+            }
+            coroutineContext.ensureActive()
+            _uiState.update { if (it.uri == uri) it.copy(verification = verification) else it }
         }
     }
 
@@ -169,10 +191,10 @@ class PhotoViewerViewModel @Inject constructor(
         _uiState.update { it.copy(chromeVisible = !it.chromeVisible) }
     }
 
-    fun delete() {
+    fun delete(uri: String) {
         val target = _uiState.value
-        if (deleting || target.isLoading || target.missing || target.filePath == null) return
-        deleting = true
+        if (target.uri != uri || target.isDeleting || target.isLoading || target.missing || target.filePath == null) return
+        _uiState.update { it.copy(isDeleting = true) }
         viewModelScope.launch {
             val parsed = runCatching { Uri.parse(uri) }.getOrNull()
             val ok = withContext(Dispatchers.IO) {
@@ -183,9 +205,9 @@ class PhotoViewerViewModel @Inject constructor(
                 }.getOrDefault(false)
             }
             if (ok) {
-                _events.tryEmit(PhotoViewerUiEvent.Deleted)
+                _events.tryEmit(PhotoViewerUiEvent.Deleted(uri))
             } else {
-                deleting = false
+                _uiState.update { it.copy(isDeleting = false) }
                 load()
                 _events.tryEmit(PhotoViewerUiEvent.Message("删除失败，请检查相册权限", isError = true))
             }
@@ -193,5 +215,7 @@ class PhotoViewerViewModel @Inject constructor(
     }
 
     /** 分享用：界面层据此拼接 FileProvider Intent。 */
-    fun sharePath(): String? = _uiState.value.filePath
+    fun sharePath(uri: String): String? = _uiState.value.takeIf {
+        it.uri == uri && !it.isLoading && !it.missing && !it.isDeleting
+    }?.filePath
 }

@@ -30,8 +30,24 @@ class TimeAnchorMathTest {
     fun noAnchorFallsBackToDeviceClock() {
         val t = TimeAnchorMath.estimate(null, elapsedNow = 9_999L, wallNow = 123_456L)
         assertEquals(TimeSource.DEVICE, t.source)
+        assertEquals("设备时间（未校准）", t.badge())
         assertEquals(123_456L, t.timeMs)
         assertFalse(t.deviceClockTampered)
+    }
+
+    @Test
+    fun autoCalibrationStartsAndRefreshesBeforeExpiry() {
+        assertTrue(shouldCalibrateTime(5, null, null, networkChanged = true))
+        assertFalse(shouldCalibrateTime(480_004, 5, 5, networkChanged = false))
+        assertTrue(shouldCalibrateTime(480_005, 5, 5, networkChanged = false))
+    }
+
+    @Test
+    fun autoCalibrationRetriesFailureWithReconnectDebounce() {
+        assertFalse(shouldCalibrateTime(30_004, null, 5, networkChanged = true))
+        assertTrue(shouldCalibrateTime(30_005, null, 5, networkChanged = true))
+        assertFalse(shouldCalibrateTime(300_004, null, 5, networkChanged = false))
+        assertTrue(shouldCalibrateTime(300_005, null, 5, networkChanged = false))
     }
 
     @Test

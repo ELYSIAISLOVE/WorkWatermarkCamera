@@ -80,12 +80,15 @@ class GalleryViewModel @Inject constructor(
 
     fun refresh() {
         if (deleting) return
+        val filter = _uiState.value.dateFilter
         val request = ++generation
         val limit = maxOf(PAGE_SIZE, _uiState.value.items.size)
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, isLoadingMore = false) }
             runCatching {
-                val uris = databaseRepository.visibleUris()
+                val range = galleryDateRange(filter)
+                val uris = if (range == null) databaseRepository.visibleUris()
+                    else databaseRepository.visibleUrisBetween(range.first, range.second)
                 val items = resolve(uris.take(limit))
                 if (request != generation) return@launch
                 visibleUris = uris
@@ -108,6 +111,12 @@ class GalleryViewModel @Inject constructor(
                 emit(GalleryUiEvent.Message("读取相册失败", isError = true))
             }
         }
+    }
+
+    fun setDateFilter(filter: GalleryDateFilter) {
+        if (deleting || filter == _uiState.value.dateFilter || _uiState.value.selectionMode) return
+        _uiState.update { it.copy(dateFilter = filter, items = emptyList(), isLoading = true) }
+        refresh()
     }
 
     private suspend fun resolve(uris: List<String>) = withContext(Dispatchers.IO) {
@@ -162,9 +171,30 @@ class GalleryViewModel @Inject constructor(
         }
     }
 
+    private var dragRange: GalleryRange? = null
+
     fun enterSelection(uri: String) {
-        _uiState.update { it.copy(selectionMode = true, selectedUris = setOf(uri)) }
+        _uiState.update { it.copy(selectionMode = true, selectedUris = it.selectedUris + uri) }
     }
+
+    fun beginDragSelection(index: Int) {
+        if (deleting || index !in _uiState.value.items.indices) return
+        dragRange = GalleryRange(_uiState.value.selectedUris)
+        extendDragSelection(index, index)
+    }
+
+    fun extendDragSelection(anchor: Int, target: Int) {
+        val range = dragRange ?: return
+        if (deleting) return
+        _uiState.update { state ->
+            val selected = range.move(anchor, target, state.items.size) { state.items[it].uri }
+            if (selected == state.selectedUris) state else state.copy(
+                selectionMode = selected.isNotEmpty(), selectedUris = selected,
+            )
+        }
+    }
+
+    fun finishDragSelection() { dragRange = null }
 
     fun clearSelection() {
         _uiState.update { it.copy(selectionMode = false, selectedUris = emptySet()) }
@@ -225,13 +255,22 @@ class GalleryViewModel @Inject constructor(
     }
 
     fun sendSelectionToCollage() {
-        // 拼图引擎只吃文件路径：入库时记录的 filePath 才是磁盘上的真实文件，
-        // content:// URI 交给 BitmapFactory 会直接解码失败（表现为拼图页 0 张照片）。
+        // Keep MediaStore identities in the draft instead of relying on disposable file caches.
         val state = _uiState.value
-        val paths = state.items
-            .filter { it.uri in state.selectedUris }
-            .mapNotNull { it.filePath }
-            .distinct()
+        if (!state.selectionMode) {
+            emit(GalleryUiEvent.SendToCollage(emptyList()))
+            return
+        }
+        val visible = state.items.mapTo(hashSetOf()) { it.uri }
+        val paths = state.selectedUris.filter { it in visible }
+        if (paths.size != state.selectedCount) {
+            emit(GalleryUiEvent.Message("有选中的照片无法读取，请重新选择", isError = true))
+            return
+        }
+        if (paths.size > 10) {
+            emit(GalleryUiEvent.Message("最多支持 10 张，请减少选图数量", isError = true))
+            return
+        }
         if (paths.size < 2) {
             emit(GalleryUiEvent.Message("请至少选择 2 张照片", isError = true))
             return

@@ -21,6 +21,7 @@ data class GalleryUiState(
     val hasMore: Boolean = false,
     val totalCount: Int = 0,
     val columns: Int = 3,
+    val dateFilter: GalleryDateFilter = GalleryDateFilter.ALL,
     val selectionMode: Boolean = false,
     val selectedUris: Set<String> = emptySet(),
 ) {

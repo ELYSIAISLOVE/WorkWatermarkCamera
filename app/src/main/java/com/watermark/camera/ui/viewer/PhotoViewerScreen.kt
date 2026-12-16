@@ -4,6 +4,10 @@ import android.content.Intent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,20 +17,33 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -39,18 +56,18 @@ import com.watermark.camera.ui.common.rememberDeleteRequest
 import com.watermark.camera.ui.common.FeedbackHost
 import com.watermark.camera.ui.common.rememberFeedbackState
 import com.watermark.camera.ui.common.rememberPhotoFull
-import com.watermark.camera.ui.design.WmTheme
-import com.watermark.camera.ui.design.components.WmCard
 import com.watermark.camera.ui.design.components.WmIconButton
-import com.watermark.camera.ui.design.components.WmSecondaryButton
-import com.watermark.camera.ui.design.tokens.WmRadius
-import com.watermark.camera.ui.design.tokens.WmSize
 import com.watermark.camera.ui.design.tokens.WmSpace
 import com.watermark.camera.ui.design.tokens.WmTypography
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 /**
  * P-03 查看器（docs/16 §4）。
@@ -58,17 +75,87 @@ import java.util.Locale
  * 画面恒深色、单击切换信息层；校验结果用文字明示来源与结论，
  * 不使用「司法认可 / 不可篡改」一类表述。
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun PhotoViewerScreen(
     onBack: () -> Unit,
-    onDeleted: () -> Unit,
+    onDeleted: (String) -> Unit,
     viewModel: PhotoViewerViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsState()
     val feedback = rememberFeedbackState()
-    val deletion = rememberDeleteRequest()
+    val deletion = key(state.uri) { rememberDeleteRequest() }
     val interaction = remember { MutableInteractionSource() }
+    val scope = rememberCoroutineScope()
+    var shareOptions by remember(state.uri) { mutableStateOf(false) }
+    var verificationDetails by remember(state.uri) { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf(false) }
+
+    fun share(removeMetadata: Boolean) {
+        val file = viewModel.sharePath(state.uri)?.let(::File)
+        if (file == null || !file.isFile) {
+            feedback.error("找不到照片文件")
+            return
+        }
+        shareOptions = false
+        sharing = true
+        scope.launch {
+            try {
+                val outgoing = if (removeMetadata) withContext(Dispatchers.IO) {
+                    createLocationPrivateCopy(context.cacheDir, file)
+                } else file
+                val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", outgoing)
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "image/jpeg"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    clipData = android.content.ClipData.newUri(context.contentResolver, "照片", uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(intent, "分享照片"))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                feedback.error(if (removeMetadata) "无法制作隐私副本，未分享原件" else "照片无法分享")
+            } finally {
+                sharing = false
+            }
+        }
+    }
+
+    if (shareOptions) {
+        AlertDialog(
+            onDismissRequest = { shareOptions = false },
+            title = { Text("分享照片") },
+            text = { Text("隐私副本移除文件里的定位和校验信息。照片上已经印出来的地址仍然可见，原照片不改。") },
+            confirmButton = { TextButton(onClick = { share(true) }) { Text("分享隐私副本") } },
+            dismissButton = { TextButton(onClick = { share(false) }) { Text("分享原照片") } },
+        )
+    }
+
+    if (verificationDetails) {
+        val ui = state.verification
+        AlertDialog(
+            onDismissRequest = { verificationDetails = false },
+            title = { Text(verificationLabel(ui)) },
+            text = { Text(when (ui) {
+                is VerificationUi.Authentic -> when (state.metadata?.timeSource) {
+                    "NETWORK" -> "${ui.detail}。拍摄时间来自联网校准。"
+                    "OFFLINE_ANCHORED" -> "${ui.detail}。拍摄时间沿用本次开机时已校准的时钟。"
+                    "DEVICE" -> "${ui.detail}。拍摄时间来自设备时钟，未经校准。"
+                    else -> "${ui.detail}。这不代表已核实拍摄时间的来源。"
+                }
+                is VerificationUi.Tampered -> ui.reason
+                is VerificationUi.Failed -> ui.reason
+                VerificationUi.Unverified -> "此照片没有自验码。"
+                VerificationUi.Checking -> "正在校验照片自验码。"
+            }) },
+            confirmButton = { TextButton(onClick = { verificationDetails = false }) { Text("关闭") } },
+            dismissButton = if (ui is VerificationUi.Failed) {
+                { TextButton(onClick = { viewModel.verify(state.uri) }) { Text("重试") } }
+            } else null,
+        )
+    }
 
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         viewModel.load()
@@ -76,16 +163,40 @@ fun PhotoViewerScreen(
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
             when (event) {
-                is PhotoViewerUiEvent.Deleted -> onDeleted()
+                is PhotoViewerUiEvent.Deleted -> onDeleted(event.uri)
                 is PhotoViewerUiEvent.Message ->
                     if (event.isError) feedback.error(event.text) else feedback.show(event.text)
             }
         }
     }
 
+    var scale by remember(state.uri) { mutableFloatStateOf(1f) }
+    var panX by remember(state.uri) { mutableFloatStateOf(0f) }
+    var panY by remember(state.uri) { mutableFloatStateOf(0f) }
+    val allowFlip = scale <= 1.001f && !state.isDeleting && deletion.count == 0 &&
+        !sharing && !shareOptions && !verificationDetails
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .semantics {
+                if (allowFlip) customActions = buildList {
+                    if (state.hasPrevious) add(CustomAccessibilityAction("上一张照片") {
+                        viewModel.move(state.uri, -1)
+                        true
+                    })
+                    if (state.hasNext) add(CustomAccessibilityAction("下一张照片") {
+                        viewModel.move(state.uri, 1)
+                        true
+                    })
+                }
+            }
+            .then(
+                if (allowFlip && (state.hasPrevious || state.hasNext)) {
+                    Modifier.photoPageSwipe(state.uri, state.hasPrevious, state.hasNext) { direction ->
+                        viewModel.move(state.uri, direction)
+                    }
+                } else Modifier,
+            )
             .background(Color.Black)
             .clickable(
                 interactionSource = interaction,
@@ -94,20 +205,42 @@ fun PhotoViewerScreen(
             )
     ) {
         BoxWithConstraints(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().clipToBounds(),
             contentAlignment = Alignment.Center,
         ) {
-            val bitmap = rememberPhotoFull(
-                path = state.filePath,
-                width = maxWidth,
-                height = maxHeight,
-            )
+            val sampleScale = if (scale > 1.2f) 1.65f else 1f
+            // Do not display the prior produceState bitmap under the newly selected URI.
+            val bitmap = key(state.uri, state.filePath) {
+                rememberPhotoFull(
+                    path = state.filePath,
+                    width = maxWidth * sampleScale,
+                    height = maxHeight * sampleScale,
+                )
+            }
             if (bitmap != null) {
+                val bitmapAspect = bitmap.width.toFloat() / bitmap.height
+                val transform = rememberTransformableState { zoomChange, panChange, _ ->
+                    val next = (scale * zoomChange).coerceIn(1f, 5f)
+                    val screenW = constraints.maxWidth.toFloat()
+                    val screenH = constraints.maxHeight.toFloat()
+                    val displayW = minOf(screenW, screenH * bitmapAspect)
+                    val displayH = displayW / bitmapAspect
+                    val x = ((displayW * next - screenW) / 2f).coerceAtLeast(0f)
+                    val y = ((displayH * next - screenH) / 2f).coerceAtLeast(0f)
+                    panX = (panX + panChange.x).coerceIn(-x, x)
+                    panY = (panY + panChange.y).coerceIn(-y, y)
+                    scale = next
+                }
                 Image(
                     bitmap = bitmap.asImageBitmap(),
                     contentDescription = state.fileName.ifEmpty { "照片" },
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().transformable(transform, canPan = { scale > 1.001f }).graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = panX
+                        translationY = panY
+                    },
                 )
             } else if (state.isLoading) {
                 CircularProgressIndicator()
@@ -133,43 +266,21 @@ fun PhotoViewerScreen(
                     tint = Color.White,
                 )
                 Spacer(Modifier.weight(1f))
+                if (!state.isLoading && !state.missing) VerificationBadge(
+                    ui = state.verification,
+                    onDetails = { verificationDetails = true },
+                )
                 WmIconButton(
                     icon = painterResource(R.drawable.ic_ui_share),
                     contentDescription = "分享",
-                    enabled = !state.isLoading && !state.missing,
-                    onClick = {
-                        val path = viewModel.sharePath()
-                        if (path == null) {
-                            feedback.error("找不到照片文件")
-                        } else {
-                            val file = File(path)
-                            if (!file.exists()) {
-                                feedback.error("照片已被移动或删除")
-                            } else {
-                                runCatching {
-                                    val uri = FileProvider.getUriForFile(
-                                        context,
-                                        context.packageName + ".fileprovider",
-                                        file,
-                                    )
-                                    val intent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "image/jpeg"
-                                        putExtra(Intent.EXTRA_STREAM, uri)
-                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    }
-                                    context.startActivity(
-                                        Intent.createChooser(intent, "分享照片")
-                                    )
-                                }.onFailure { feedback.error("无法分享：${it.message}") }
-                            }
-                        }
-                    },
+                    enabled = !state.isLoading && !state.missing && !state.isDeleting && deletion.count == 0 && !sharing,
+                    onClick = { shareOptions = true },
                     tint = Color.White,
                 )
                 WmIconButton(
                     icon = painterResource(R.drawable.ic_ui_delete),
                     contentDescription = "删除",
-                    enabled = !state.isLoading && !state.missing,
+                    enabled = !state.isLoading && !state.missing && !state.isDeleting && deletion.count == 0 && !sharing,
                     onClick = { deletion.start(1) },
                     tint = Color.White,
                 )
@@ -215,14 +326,13 @@ fun PhotoViewerScreen(
                         )
                     }
                 }
-                if (!state.missing) VerificationRow(ui = state.verification, onVerify = viewModel::verify)
             }
         }
 
         if (deletion.count > 0) {
             DeleteFeedback(
                 request = deletion,
-                onDelete = viewModel::delete,
+                onDelete = { viewModel.delete(state.uri) },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .systemBarsPadding()
@@ -240,66 +350,63 @@ fun PhotoViewerScreen(
     }
 }
 
+private fun verificationLabel(ui: VerificationUi): String = when (ui) {
+    VerificationUi.Checking -> "验真进行中"
+    VerificationUi.Unverified -> "未验真：无自验码"
+    is VerificationUi.Authentic -> "自验码校验通过"
+    is VerificationUi.Tampered -> "验真不通过"
+    is VerificationUi.Failed -> "验真未完成"
+}
+
 @Composable
-private fun VerificationRow(ui: VerificationUi, onVerify: () -> Unit) {
-    when (ui) {
-        VerificationUi.Checking -> {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(
-                    modifier = Modifier.height(16.dp).padding(end = WmSpace.x2),
-                    strokeWidth = 2.dp,
-                )
-                Text(
-                    text = "正在校验卡面自验码…",
-                    style = WmTypography.bodySmall,
-                    color = Color.White.copy(alpha = 0.72f),
-                )
+private fun VerificationBadge(ui: VerificationUi, onDetails: () -> Unit) {
+    val (resource, tint) = when (ui) {
+        is VerificationUi.Authentic -> R.drawable.ic_ui_check_circle to Color(0xFF6EE7A8)
+        is VerificationUi.Tampered -> R.drawable.ic_ui_warning to Color(0xFFFF9A9A)
+        is VerificationUi.Failed -> R.drawable.ic_ui_warning to Color(0xFFFFCF82)
+        VerificationUi.Unverified, VerificationUi.Checking -> R.drawable.ic_ui_verify to Color.White.copy(alpha = 0.62f)
+    }
+    WmIconButton(
+        icon = painterResource(resource),
+        contentDescription = verificationLabel(ui),
+        onClick = onDetails,
+        tint = tint,
+    )
+}
+
+// Immediately stop if a second finger joins: pinch/zoom never turns the page.
+private fun Modifier.photoPageSwipe(
+    uri: String,
+    hasPrevious: Boolean,
+    hasNext: Boolean,
+    onFlip: (Int) -> Unit,
+): Modifier = pointerInput(uri, hasPrevious, hasNext) {
+    val slop = viewConfiguration.touchSlop
+    val threshold = 48.dp.toPx().coerceAtLeast(slop * 2)
+    awaitEachGesture {
+        val first = awaitFirstDown(requireUnconsumed = false)
+        var dx = 0f
+        var dy = 0f
+        var tracking = false
+        while (true) {
+            val event = awaitPointerEvent()
+            val lead = event.changes.firstOrNull { it.id == first.id } ?: break
+            if (event.changes.count { it.pressed || it.previousPressed } > 1 || lead.isConsumed) break
+            if (!lead.pressed) {
+                if (tracking) viewerSwipeDirection(
+                    dx, dy, threshold, hasPrevious, hasNext,
+                )?.let(onFlip)
+                break
             }
-        }
-
-        is VerificationUi.Authentic -> {
-            Text(
-                text = "校验通过 · ${ui.detail}",
-                style = WmTypography.bodyMedium,
-                color = Color(0xFF6EE7A8),
-            )
-        }
-
-        is VerificationUi.Tampered -> {
-            Text(
-                text = "校验不通过 · ${ui.reason}",
-                style = WmTypography.bodyMedium,
-                color = Color(0xFFFF9A9A),
-            )
-        }
-
-        is VerificationUi.Failed -> {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(WmSpace.x2),
-            ) {
-                Text(
-                    text = "校验未完成 · ${ui.reason}",
-                    style = WmTypography.bodySmall,
-                    color = Color.White.copy(alpha = 0.72f),
-                    modifier = Modifier.weight(1f),
-                )
-                WmSecondaryButton(text = "重试", onClick = onVerify)
+            val delta = lead.positionChange()
+            dx += delta.x
+            dy += delta.y
+            if (!tracking && (abs(dx) > slop || abs(dy) > slop)) {
+                val validDirection = (dx < 0 && hasNext) || (dx > 0 && hasPrevious)
+                if (!validDirection || abs(dx) <= abs(dy) * 1.15f) break
+                tracking = true
             }
-        }
-
-        VerificationUi.Unverified -> {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(WmSpace.x2),
-            ) {
-                Text(
-                    text = "此照片没有自验码",
-                    style = WmTypography.bodySmall,
-                    color = Color.White.copy(alpha = 0.72f),
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            if (tracking) lead.consume()
         }
     }
 }

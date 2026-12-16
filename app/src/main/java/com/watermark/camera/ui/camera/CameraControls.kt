@@ -2,23 +2,23 @@ package com.watermark.camera.ui.camera
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.watermark.camera.R
 import com.watermark.camera.domain.repository.FlashMode
@@ -50,7 +51,6 @@ import com.watermark.camera.ui.common.PhotoLocator
 import com.watermark.camera.ui.common.rememberPhotoThumbnail
 import com.watermark.camera.ui.design.WmTheme
 import com.watermark.camera.ui.design.WmViewfinderColors
-import com.watermark.camera.ui.design.components.WmChip
 import com.watermark.camera.ui.design.tokens.WmRadius
 import com.watermark.camera.ui.design.tokens.WmSize
 import com.watermark.camera.ui.design.tokens.WmSpace
@@ -69,16 +69,14 @@ fun CameraTopControls(
     onToggleFlash: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
-    center: @Composable () -> Unit,
 ) {
     Box(modifier, contentAlignment = Alignment.Center) {
-        center()
         if (hasFlash) {
             CameraAction(
                 R.drawable.ic_camera_flash, flashLabel(flashMode), "闪光灯，点按切换",
                 onToggleFlash, Modifier.align(when {
                     !vertical -> Alignment.CenterStart
-                    else -> Alignment.TopCenter
+                    else -> Alignment.BottomCenter
                 }),
             )
         }
@@ -86,7 +84,7 @@ fun CameraTopControls(
             R.drawable.ic_camera_settings, null, "设置", onOpenSettings,
             Modifier.align(when {
                 !vertical -> Alignment.CenterEnd
-                else -> Alignment.BottomCenter
+                else -> Alignment.TopCenter
             }),
         )
     }
@@ -123,7 +121,7 @@ fun CameraStatusCapsule(
             .heightIn(min = WmSize.touchTarget)
             .clip(RoundedCornerShape(WmRadius.full))
             .background(OverlayChip)
-            .clickable(role = Role.Button, onClickLabel = "更新定位", onClick = onLocationClick)
+            .clickable(role = Role.Button, onClickLabel = "选择水印地点", onClick = onLocationClick)
             .padding(horizontal = WmSpace.x3, vertical = WmSpace.x2),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(WmSpace.x2),
@@ -170,49 +168,14 @@ fun DragHintBubble(visible: Boolean, modifier: Modifier = Modifier) {
     )
 }
 
-@Composable
-fun ZoomChips(
-    ratio: Float,
-    min: Float,
-    max: Float,
-    onSelect: (Float) -> Unit,
-    modifier: Modifier = Modifier,
-    vertical: Boolean = false,
-) {
-    val options = remember(min, max) { zoomOptions(min, max) }
-    if (options.size < 2) return
-    val nearest = options.minByOrNull { kotlin.math.abs(it - ratio) } ?: 1f
-    val chips: @Composable () -> Unit = {
-        options.forEach { option ->
-            WmChip(
-                text = formatZoom(option),
-                selected = option == nearest,
-                onClick = { onSelect(option) },
-                minHeight = WmSize.touchTarget,
-                contentDescription = "变焦 ${formatZoom(option)}",
-            )
-        }
-    }
-    if (vertical) {
-        Column(
-            modifier.verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) { chips() }
-    } else {
-        Row(
-            modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(WmSpace.x2),
-        ) { chips() }
-    }
-}
-
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CaptureRow(
     vertical: Boolean,
     recentUri: String?,
     canCapture: Boolean,
     onOpenGallery: () -> Unit,
+    onOpenRecent: (String) -> Unit,
     onCapture: () -> Unit,
     onWatermark: () -> Unit,
     modifier: Modifier = Modifier,
@@ -222,14 +185,18 @@ fun CaptureRow(
         value = recentUri?.let { withContext(Dispatchers.IO) { PhotoLocator.resolve(context, it) } }
     }
     val thumb = rememberPhotoThumbnail(path = recentPath, width = WmSize.thumb, height = WmSize.thumb)
-    Box(
+    BoxWithConstraints(
         modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
+        // Leave 56dp at either end for the other actions on short landscape windows.
+        val shutterTouch = if (vertical) landscapeShutterTouch(maxHeight.value, WmSize.shutterTouch.value).dp
+            else WmSize.shutterTouch
         ShutterButton(
             enabled = canCapture,
             onClick = onCapture,
             modifier = Modifier.align(Alignment.Center),
+            touchSize = shutterTouch,
         )
         Box(
             modifier = Modifier
@@ -241,7 +208,12 @@ fun CaptureRow(
                 .clip(RoundedCornerShape(WmRadius.medium))
                 .border(1.dp, Color.White, RoundedCornerShape(WmRadius.medium))
                 .background(OverlayChip)
-                .clickable(role = Role.Button, onClick = onOpenGallery)
+                .combinedClickable(
+                    role = Role.Button,
+                    onClick = onOpenGallery,
+                    onLongClickLabel = "查看刚拍的照片",
+                    onLongClick = recentUri?.let { uri -> { onOpenRecent(uri) } },
+                )
                 .semantics { contentDescription = "打开相册" },
             contentAlignment = Alignment.Center,
         ) {
@@ -277,6 +249,7 @@ fun ShutterButton(
     enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    touchSize: Dp = WmSize.shutterTouch,
 ) {
     val view = LocalView.current
     val interaction = remember { MutableInteractionSource() }
@@ -288,7 +261,7 @@ fun ShutterButton(
     )
     Box(
         modifier = modifier
-            .size(WmSize.shutterTouch)
+            .size(touchSize)
             .clip(CircleShape)
             .clickable(
                 enabled = enabled,
@@ -308,7 +281,7 @@ fun ShutterButton(
     ) {
         Box(
             modifier = Modifier
-                .size(WmSize.shutterRing)
+                .size(minOf(WmSize.shutterRing, touchSize - 8.dp))
                 .graphicsLayer { scaleX = scale; scaleY = scale }
                 .alpha(if (enabled) 1f else 0.4f)
                 .border(3.dp, WmViewfinderColors.overlayOn, CircleShape)
@@ -323,23 +296,4 @@ internal fun flashLabel(mode: FlashMode): String = when (mode) {
     FlashMode.ON -> "开启"
     FlashMode.TORCH -> "常亮"
     FlashMode.OFF -> "关闭"
-}
-
-internal fun zoomOptions(min: Float, max: Float): List<Float> {
-    if (max <= min + 0.05f) return emptyList()
-    return buildList {
-        add(1f)
-        if (max >= 2f) add(2f)
-        if (max >= 3f) add(3f)
-        add(max)
-    }.distinct().filter { it >= min - 0.05f && it <= max + 0.05f }
-}
-
-internal fun formatZoom(ratio: Float): String {
-    val rounded = kotlin.math.round(ratio * 10f) / 10f
-    return if (rounded == kotlin.math.floor(rounded.toDouble()).toFloat()) {
-        "${rounded.toInt()}x"
-    } else {
-        "${rounded}x"
-    }
 }

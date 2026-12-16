@@ -21,7 +21,6 @@ import com.watermark.camera.util.Haptics
 import com.watermark.camera.util.Motion
 import com.watermark.camera.util.OrientationHelper
 import com.watermark.camera.util.dimenF
-import com.watermark.camera.util.dimenPx
 import com.watermark.camera.util.percentRes
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -101,10 +100,6 @@ class WatermarkOverlayView @JvmOverloads constructor(
     private val snapRadiusPx = context.dimenF(R.dimen.snap_radius)
     private val dragScale = context.percentRes(R.integer.card_drag_scale_percent)
 
-    private val dotRadius = context.dimenF(R.dimen.snap_dot) / 2f
-    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ContextCompat.getColor(context, R.color.overlay_on_50)
-    }
     private val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = context.dimenF(R.dimen.divider)
@@ -158,7 +153,6 @@ class WatermarkOverlayView @JvmOverloads constructor(
         }
 
         if (dragging && metrics != null) {
-            drawSnapGuides(canvas, metrics)
             val cx = metrics.left + metrics.width / 2f
             val cy = metrics.top + metrics.height / 2f
             val halfW = metrics.width / 2f * pressScale
@@ -168,14 +162,7 @@ class WatermarkOverlayView @JvmOverloads constructor(
         }
     }
 
-    /** 拖动中显示 3×3 共 9 个吸附点（规范 §4.5）。 */
-    private fun drawSnapGuides(canvas: Canvas, metrics: WatermarkRenderer.CardMetrics) {
-        val positions = snapPositions(width.toFloat(), height.toFloat(), metrics.width, metrics.height)
-        for (p in positions) {
-            canvas.drawCircle(p.first, p.second, dotRadius, dotPaint)
-        }
-    }
-
+    // 吸附只处理触感和位置，不再在取景区绘制九个定位点。
     private fun snapPositions(w: Float, h: Float, cardW: Float, cardH: Float): List<Pair<Float, Float>> {
         val xs = floatArrayOf(edgePx, (w - cardW) / 2f, w - cardW - edgePx)
         val ys = floatArrayOf(edgePx, (h - cardH) / 2f, h - cardH - edgePx)

@@ -60,7 +60,8 @@ object TemplateFormCatalog {
                 EditableField("content", "取证内容", "请简要描述取证内容")
             )
         )
-        WatermarkTemplate.GENERAL, WatermarkTemplate.WORK_REPORT -> Spec(
+        WatermarkTemplate.GENERAL, WatermarkTemplate.WORK_REPORT,
+        WatermarkTemplate.INFO_STRIP, WatermarkTemplate.WORK_ORDER -> Spec(
             "通用水印", "真实记录 · 规范留存",
             listOf(
                 EditableField("wm_name", "水印名称", "请输入水印名称"),

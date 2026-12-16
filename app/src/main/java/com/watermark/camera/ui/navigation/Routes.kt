@@ -17,7 +17,9 @@ object Routes {
     const val ONBOARDING = "onboarding"
 
     const val ARG_URI = "uri"
-    const val VIEWER = "viewer/{$ARG_URI}"
+    const val ARG_FILTER = "filter"
+    const val VIEWER = "viewer/{$ARG_URI}?$ARG_FILTER={$ARG_FILTER}"
 
-    fun viewer(uri: String): String = "viewer/${Uri.encode(uri)}"
+    fun viewer(uri: String, filter: String? = null): String =
+        "viewer/${Uri.encode(uri)}" + (filter?.let { "?$ARG_FILTER=${Uri.encode(it)}" } ?: "")
 }

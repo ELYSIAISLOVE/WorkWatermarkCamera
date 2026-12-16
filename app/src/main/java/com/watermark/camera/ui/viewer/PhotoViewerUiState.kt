@@ -27,6 +27,9 @@ data class PhotoViewerUiState(
     val isLoading: Boolean = true,
     val missing: Boolean = false,
     val chromeVisible: Boolean = true,
+    val isDeleting: Boolean = false,
+    val hasPrevious: Boolean = false,
+    val hasNext: Boolean = false,
 ) {
     val aspectRatio: Float
         get() = if (width > 0 && height > 0) width.toFloat() / height else 3f / 4f
@@ -34,5 +37,5 @@ data class PhotoViewerUiState(
 
 sealed interface PhotoViewerUiEvent {
     data class Message(val text: String, val isError: Boolean = false) : PhotoViewerUiEvent
-    data object Deleted : PhotoViewerUiEvent
+    data class Deleted(val uri: String) : PhotoViewerUiEvent
 }

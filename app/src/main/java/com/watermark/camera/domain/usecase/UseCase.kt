@@ -1,5 +1,6 @@
 package com.watermark.camera.domain.usecase
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 
@@ -27,6 +28,8 @@ abstract class UseCase<in Params, out Result>(
         return withContext(dispatcher) {
             try {
                 execute(params)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 kotlin.Result.failure(e)
             }

@@ -1,0 +1,42 @@
+package com.watermark.camera.ui.collage
+
+import com.watermark.camera.data.collage.CollageFrame
+import com.watermark.camera.data.collage.CollageHeading
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal data class CollageDraft(
+    val photos: List<String>,
+    val template: Int,
+    val frame: CollageFrame,
+    val heading: CollageHeading,
+    val turns: Map<String, Int>,
+    val spacing: Float,
+    val corner: Float,
+) {
+    fun encode(): String = JSONObject()
+        .put("photos", JSONArray(photos)).put("turns", JSONObject(turns))
+        .put("template", template).put("frame", frame.name)
+        .put("title", heading.title).put("project", heading.project).put("note", heading.note).put("date", heading.date)
+        .put("spacing", spacing.toDouble()).put("corner", corner.toDouble())
+        .toString()
+
+    companion object {
+        fun decode(raw: String): CollageDraft? = runCatching {
+            val data = JSONObject(raw)
+            val photos = data.getJSONArray("photos").let { list -> (0 until list.length()).map(list::getString) }
+            // Don't silently lose draft photos from malformed or incompatible data.
+            require(photos.size <= 10 && photos.size == photos.distinct().size && photos.none { it.isBlank() })
+            val turns = data.optJSONObject("turns") ?: JSONObject()
+            CollageDraft(
+                photos = photos,
+                template = data.optInt("template", 0),
+                frame = CollageFrame.entries.firstOrNull { it.name == data.optString("frame") } ?: CollageFrame.PLAIN,
+                heading = CollageHeading(data.optString("title"), data.optString("project"), data.optString("note"), data.optString("date")),
+                turns = photos.mapNotNull { path -> turns.optInt(path, 0).mod(4).takeIf { it != 0 }?.let { path to it } }.toMap(),
+                spacing = data.optDouble("spacing", 4.0).toFloat().takeIf(Float::isFinite)?.coerceIn(0f, 24f) ?: 4f,
+                corner = data.optDouble("corner", 0.0).toFloat().takeIf(Float::isFinite)?.coerceIn(0f, 24f) ?: 0f,
+            )
+        }.getOrNull()
+    }
+}

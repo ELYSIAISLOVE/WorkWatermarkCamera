@@ -35,9 +35,11 @@ class StorageRepositoryImpl @Inject constructor(
         private const val TAG = "StorageRepo"
         private const val PHOTO_PREFIX = "WM_"
         private const val COLLAGE_PREFIX = "COLLAGE_"
-        private const val DATE_FORMAT = "yyyyMMdd_HHmmss"
+        private const val DATE_FORMAT = "yyyyMMdd_HHmmss_SSS"
         private const val RELATIVE_PATH = "Pictures/WatermarkCamera"
     }
+
+    private val legacyPublishLock = Any()
 
     override suspend fun savePhoto(
         bitmap: Bitmap,
@@ -133,7 +135,7 @@ class StorageRepositoryImpl @Inject constructor(
         // no-op for stable Unit return
     }
 
-    
+
     private fun saveUsingMediaStore(
         bitmap: Bitmap,
         fileName: String,
@@ -153,19 +155,22 @@ class StorageRepositoryImpl @Inject constructor(
         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
             ?: throw IllegalStateException("Failed to create MediaStore entry")
 
-        resolver.openOutputStream(uri)?.use { stream ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, stream)
-            stream.flush()
-        } ?: throw IllegalStateException("Failed to open output stream")
+        try {
+            resolver.openOutputStream(uri)?.use { stream ->
+                check(bitmap.compress(Bitmap.CompressFormat.JPEG, quality, stream)) { "照片编码失败" }
+                stream.flush()
+            } ?: error("无法打开照片保存位置")
 
-        // Clear pending flag
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            contentValues.clear()
-            contentValues.put(MediaStore.MediaColumns.IS_PENDING, 0)
-            resolver.update(uri, contentValues, null, null)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val published = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                check(resolver.update(uri, published, null, null) == 1) { "照片未发布到系统相册" }
+            }
+            return uri
+        } catch (error: Exception) {
+            // Only clean up the pending entry created by this write.
+            runCatching { resolver.delete(uri, null, null) }.onFailure { error.addSuppressed(it) }
+            throw error
         }
-
-        return uri
     }
 
     /**
@@ -176,9 +181,17 @@ class StorageRepositoryImpl @Inject constructor(
         val appDir = File(directory, "WatermarkCamera").apply { mkdirs() }
         val file = File(appDir, fileName)
 
-        FileOutputStream(file).use { out ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
-            out.flush()
+        val pending = File.createTempFile(".wm-", ".pending", appDir)
+        try {
+            FileOutputStream(pending).use { out ->
+                check(bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)) { "照片编码失败" }
+                out.flush()
+            }
+            synchronized(legacyPublishLock) {
+                check(!file.exists() && pending.renameTo(file)) { "照片未保存，请重试" }
+            }
+        } finally {
+            pending.delete()
         }
 
         // Notify media scanner

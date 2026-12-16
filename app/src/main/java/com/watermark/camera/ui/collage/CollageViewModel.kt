@@ -1,177 +1,240 @@
 package com.watermark.camera.ui.collage
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.watermark.camera.data.collage.CollageEngine
+import com.watermark.camera.data.collage.CollageFrame
+import com.watermark.camera.data.collage.CollageHeading
 import com.watermark.camera.data.collage.CollageTemplate
+import com.watermark.camera.data.collage.loadCollagePhoto
+import com.watermark.camera.data.collage.renderCollageSheet
 import com.watermark.camera.domain.usecase.CreateCollageUseCase
-import com.watermark.camera.domain.usecase.GetLocationUseCase
-import com.watermark.camera.ui.common.PhotoLocator
-import com.watermark.camera.util.Logger
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/**
- * 拼图页 ViewModel（docs/16 §4 P-06）。
- *
- * 引擎只暴露「生成中/已保存」两个可观测阶段，进度按确定性两段式呈现（B-02），
- * 不编造细分百分比。
- */
 @HiltViewModel
 class CollageViewModel @Inject constructor(
-    @ApplicationContext private val appContext: Context,
-    private val createCollageUseCase: CreateCollageUseCase,
-    private val getLocationUseCase: GetLocationUseCase,
+    @ApplicationContext private val context: Context,
+    private val export: CreateCollageUseCase,
 ) : ViewModel() {
+    private val prefs = context.getSharedPreferences("collage_draft", Context.MODE_PRIVATE)
+    private val _uiState = MutableStateFlow(restore() ?: CollageUiState())
+    val uiState = _uiState.asStateFlow()
+    private val _events = MutableSharedFlow<CollageUiEvent>(extraBufferCapacity = 4)
+    val events = _events.asSharedFlow()
+    private var incoming = emptyList<String>()
 
-    private companion object {
-        const val TAG = "CollageVM"
+    fun setPhotos(values: List<String>) {
+        if (_uiState.value.resumePrompt) incoming = values else add(values)
     }
-
-    private val _uiState = MutableStateFlow(CollageUiState())
-    val uiState: StateFlow<CollageUiState> = _uiState.asStateFlow()
-
-    private val _events = MutableSharedFlow<CollageUiEvent>(
-        replay = 0,
-        extraBufferCapacity = 4,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST,
-    )
-    val events: Flow<CollageUiEvent> = _events.asSharedFlow()
-
-    /** 从相册带入的选中照片；content:// 统一翻译成引擎能解码的文件路径。 */
-    fun setPhotos(uris: List<String>) {
+    fun resume() {
+        val pending = incoming
+        incoming = emptyList()
+        _uiState.update { it.copy(resumePrompt = false) }
+        if (pending.isNotEmpty()) add(pending)
+    }
+    fun discard() {
+        if (_uiState.value.isGenerating || _uiState.value.isImporting) return
+        val discarded = _uiState.value.photoPaths
+        prefs.edit().remove("v1").apply()
+        _uiState.value = CollageUiState()
+        deleteOwnedCopiesLater(discarded)
+        val pending = incoming
+        incoming = emptyList()
+        add(pending)
+    }
+    fun importPhotos(uris: List<Uri>, replace: Int = -1) {
+        val all = if (replace >= 0) uris.take(1) else uris.distinct()
+        if (all.isEmpty() || _uiState.value.isGenerating || _uiState.value.isImporting) return
+        if (replace < 0 && _uiState.value.photoPaths.size + all.count { it.toString() !in _uiState.value.photoPaths } > 10) {
+            notice("最多支持 10 张，请减少选图数量")
+            return
+        }
+        _uiState.update { it.copy(isImporting = true) }
         viewModelScope.launch {
-            val paths = withContext(Dispatchers.IO) {
-                uris.mapNotNull { PhotoLocator.resolve(appContext, it) }.distinct()
+            val chosen = mutableListOf<String>()
+            try {
+                for (uri in all) chosen += withContext(Dispatchers.IO) { durableSource(uri) }
+                if (replace < 0) add(chosen) else chosen.firstOrNull()?.let { path ->
+                    edit { state ->
+                        val photos = state.photoPaths.toMutableList()
+                        if (replace !in photos.indices || path in photos) state else {
+                            val old = photos.set(replace, path)
+                            state.copy(photoPaths = photos, turns = state.turns - old)
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                notice("有照片无法读取或太大，本次未添加，请重新选择")
+            } finally {
+                val unused = chosen.filterNot { it in _uiState.value.photoPaths }
+                withContext(NonCancellable + Dispatchers.IO) { unused.forEach(::deleteOwnedCopy) }
+                _uiState.update { it.copy(isImporting = false) }
             }
-            if (paths.isEmpty()) {
-                _events.tryEmit(CollageUiEvent.Message("所选照片不可用", isError = true))
-                return@launch
-            }
-            _uiState.update { state ->
-                state.copy(
-                    photoPaths = paths,
-                    template = bestTemplateFor(paths.size),
-                    error = null,
-                )
-            }
-            refreshLocation()
         }
     }
 
-    // 优先用完所选照片，避免默认四宫格悄悄丢掉第五张以后的照片。
-    private fun bestTemplateFor(count: Int): CollageTemplate = when (count) {
-        1, 2 -> CollageTemplate.Grid2
-        4 -> CollageTemplate.Grid4
-        9 -> CollageTemplate.Grid9
-        else -> CollageTemplate.VerticalLong
-    }
-
-    private fun refreshLocation() {
-        if (!getLocationUseCase.hasPermission()) return
-        viewModelScope.launch {
-            val text = runCatching { getLocationUseCase.getLocationString() }.getOrDefault("")
-            if (text.isNotEmpty()) _uiState.update { it.copy(locationText = text) }
+    /** Providers without persistent read grants are copied into private draft storage, never cache. */
+    private fun durableSource(uri: Uri): String {
+        require(uri.scheme == "content")
+        if (runCatching {
+            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }.isSuccess) return uri.toString()
+        val directory = File(context.filesDir, "collage_draft_sources")
+        check(directory.isDirectory || directory.mkdirs())
+        val file = File.createTempFile("draft-photo-", ".img", directory)
+        try {
+            requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                file.outputStream().buffered().use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        check(total <= 32L * 1024 * 1024)
+                        output.write(buffer, 0, read)
+                    }
+                    check(total > 0L)
+                }
+            }
+            return file.absolutePath
+        } catch (error: Exception) {
+            file.delete()
+            throw error
         }
     }
+    private fun deleteOwnedCopy(path: String) {
+        if (path.startsWith("content://")) return
+        runCatching {
+            val directory = File(context.filesDir, "collage_draft_sources").canonicalFile
+            val file = File(path).canonicalFile
+            if (file.parentFile == directory && file.name.startsWith("draft-photo-")) file.delete()
+        }
+    }
+    private fun deleteOwnedCopiesLater(paths: List<String>) {
+        viewModelScope.launch(Dispatchers.IO) { paths.forEach(::deleteOwnedCopy) }
+    }
+    private fun add(values: List<String>) {
+        val old = _uiState.value
+        val all = (old.photoPaths + values.filter { it.isNotBlank() }).distinct()
+        if (all.size > 10) { notice("最多支持 10 张，请减少选图数量"); return }
+        if (all != old.photoPaths) edit { it.copy(photoPaths = all, template = if (it.photoPaths.isNotEmpty() && it.template.fitsPhotoCount(all.size)) it.template else recommendedCollageTemplate(all.size)) }
+    }
+    fun remove(index: Int) = edit {
+        if (index !in it.photoPaths.indices) it else {
+            val photos = it.photoPaths.toMutableList()
+            val old = photos.removeAt(index)
+            it.copy(photoPaths = photos, turns = it.turns - old,
+                template = if (it.template.fitsPhotoCount(photos.size)) it.template else recommendedCollageTemplate(photos.size))
+        }
+    }
+    fun move(path: String, by: Int) {
+        val index = _uiState.value.photoPaths.indexOf(path)
+        if (index >= 0) move(index, by)
+    }
+    fun movePhoto(sourcePath: String, targetPath: String) {
+        val state = _uiState.value
+        if (state.isGenerating || state.isImporting || state.resumePrompt) return
+        val reordered = moveCollagePhoto(state.photoPaths, sourcePath, targetPath)
+        if (reordered != state.photoPaths) edit { it.copy(photoPaths = reordered) }
+    }
+    fun move(index: Int, by: Int) {
+        val photos = _uiState.value.photoPaths
+        val source = photos.getOrNull(index) ?: return
+        val target = photos.getOrNull(index + by) ?: return
+        movePhoto(source, target)
+    }
+    fun rotate(path: String) = edit { it.copy(turns = it.turns + (path to (((it.turns[path] ?: 0) + 1) % 4))) }
+    fun setTemplate(template: CollageTemplate) = edit { if (template.fitsPhotoCount(it.photoPaths.size)) it.copy(template = template) else it }
+    fun setFrame(frame: CollageFrame) = edit {
+        val date = it.heading.date.ifBlank { SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date()) }
+        it.copy(frame = frame, heading = it.heading.copy(date = date))
+    }
+    fun setHeading(heading: CollageHeading) = edit { it.copy(heading = heading) }
+    fun setSpacing(value: Float) = edit { it.copy(spacingDp = value.coerceIn(0f, 24f)) }
+    fun setCorner(value: Float) = edit { it.copy(cornerDp = value.coerceIn(0f, 24f)) }
 
-    fun setTemplate(template: CollageTemplate) {
-        _uiState.update { it.copy(template = template, error = null) }
+    private fun edit(change: (CollageUiState) -> CollageUiState) {
+        if (_uiState.value.isGenerating) return
+        val before = _uiState.value
+        val next = change(before).copy(error = null)
+        _uiState.value = next
+        if (next.photoPaths.isEmpty()) {
+            prefs.edit().remove("v1").apply()
+            deleteOwnedCopiesLater(before.photoPaths)
+            return
+        }
+        val draft = CollageDraft(
+            next.photoPaths, CollageTemplate.ALL.indexOf(next.template), next.frame,
+            next.heading, next.turns, next.spacingDp, next.cornerDp,
+        )
+        prefs.edit().putString("v1", draft.encode()).apply()
+        deleteOwnedCopiesLater(before.photoPaths.filterNot { it in next.photoPaths })
     }
 
-    fun setProjectText(text: String) {
-        _uiState.update { it.copy(projectText = text.take(24)) }
+    fun flushDraft() {
+        // commit waits for prior asynchronous writes to settle before leaving the editor.
+        val pending = prefs.getString("v1", null) ?: return
+        if (!prefs.edit().putString("v1", pending).commit()) notice("拼图草稿暂未存好")
     }
 
-    fun setSpacing(dp: Float) {
-        _uiState.update { it.copy(spacingDp = dp.coerceIn(0f, 24f)) }
+    private fun restore(): CollageUiState? {
+        val snapshot = prefs.getString("v1", null)?.let { CollageDraft.decode(it) } ?: return null
+        if (snapshot.photos.isEmpty()) return null
+        var template = CollageTemplate.fromIndex(snapshot.template)
+        if (!template.fitsPhotoCount(snapshot.photos.size)) template = recommendedCollageTemplate(snapshot.photos.size)
+        return CollageUiState(
+            photoPaths = snapshot.photos, template = template, frame = snapshot.frame,
+            heading = snapshot.heading, turns = snapshot.turns,
+            spacingDp = snapshot.spacing, cornerDp = snapshot.corner, resumePrompt = true,
+        )
     }
-
-    fun setCorner(dp: Float) {
-        _uiState.update { it.copy(cornerDp = dp.coerceIn(0f, 32f)) }
+    internal suspend fun preview(state: CollageUiState) = withContext(Dispatchers.IO) {
+        renderCollageSheet(context, state.photoPaths, state.template, state.frame, state.heading, state.turns, true, state.spacingDp, state.cornerDp)
     }
-
+    internal suspend fun thumbnail(path: String, turns: Int) = withContext(Dispatchers.IO) {
+        runCatching { loadCollagePhoto(context, path, turns, 150) }.getOrNull()
+    }
+    private fun notice(text: String) { _events.tryEmit(CollageUiEvent.Message(text, true)) }
     fun generate() {
         val state = _uiState.value
-        if (state.isGenerating) return
-        if (state.photoPaths.size < 2) {
-            _events.tryEmit(CollageUiEvent.Message("请至少选择 2 张照片", isError = true))
-            return
-        }
-        if (!state.countSatisfied) {
-            _events.tryEmit(
-                CollageUiEvent.Message(
-                    "${state.template.displayName}需要 ${state.requiredCount} 张照片",
-                    isError = true,
-                )
-            )
-            return
-        }
-
-        val density = appContext.resources.displayMetrics.density
-        val style = CollageEngine.CollageStyle(
-            spacingPx = (state.spacingDp * density).toInt(),
-            cornerRadiusPx = state.cornerDp * density,
-        )
-        val paths = state.photoPaths.take(state.usedCount)
-
-        _uiState.update {
-            it.copy(
-                isGenerating = true,
-                progress = 0.3f,
-                progressLabel = "正在合成拼图",
-                error = null,
-                resultUri = null,
-            )
-        }
+        if (!state.canGenerate || state.resumePrompt) return
+        _uiState.value = state.copy(isGenerating = true, progressLabel = "正在保存拼图")
         viewModelScope.launch {
-            val result = runCatching {
-                createCollageUseCase(
-                    CreateCollageUseCase.Params(
-                        photoPaths = paths,
-                        template = state.template,
-                        projectText = state.projectText,
-                        locationText = state.locationText,
-                        style = style,
-                    )
-                )
-            }.getOrElse { Result.failure(it) }
-
-            result.onSuccess { uri ->
-                _uiState.update {
-                    it.copy(
-                        isGenerating = false,
-                        progress = 1f,
-                        progressLabel = "已保存",
-                        resultUri = uri.toString(),
-                    )
-                }
-                _events.tryEmit(CollageUiEvent.Saved(uri.toString()))
-            }.onFailure { error ->
-                Logger.e(TAG, "generate failed", error)
-                _uiState.update {
-                    it.copy(
-                        isGenerating = false,
-                        progress = 0f,
-                        progressLabel = "",
-                        error = error.message ?: "拼图生成失败",
-                    )
-                }
-                _events.tryEmit(CollageUiEvent.Message(error.message ?: "拼图生成失败", isError = true))
-            }
+            try {
+                val result = export(CreateCollageUseCase.Params(photoPaths = state.photoPaths, template = state.template,
+                    frame = state.frame, heading = state.heading, turns = state.turns,
+                    spacing = state.spacingDp, corner = state.cornerDp))
+                if (result.isSuccess) {
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        if (prefs.edit().remove("v1").commit()) state.photoPaths.forEach(::deleteOwnedCopy)
+                    }
+                    val uri = result.getOrThrow().toString()
+                    _uiState.value = CollageUiState(resultUri = uri)
+                    _events.emit(CollageUiEvent.Saved(uri))
+                } else _uiState.update { it.copy(isGenerating = false, error = result.exceptionOrNull()?.message ?: "保存失败") }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { _uiState.update { it.copy(isGenerating = false, error = e.message ?: "保存失败") } }
         }
     }
 }

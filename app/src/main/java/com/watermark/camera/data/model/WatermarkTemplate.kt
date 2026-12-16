@@ -59,7 +59,9 @@ enum class WatermarkTemplate(
         "工作汇报记录",
         footerSlogan = "真实记录 · 规范留存",
         headerColor = 0xFF7A4B2C.toInt()
-    );
+    ),
+    INFO_STRIP("信息条", 0xFF13211F.toInt(), 0xFFFFFFFF.toInt(), "时间与地点并排"),
+    WORK_ORDER("工单标签", 0xFF152A32.toInt(), 0xFFFFFFFF.toInt(), "项目标题优先");
 
     /**
      * 选单 / 预览 / 成片统一标题。
@@ -73,6 +75,7 @@ enum class WatermarkTemplate(
         ATTENDANCE -> "考勤水印"
         EVIDENCE -> "取证水印"
         WORK_REPORT -> "工作汇报"
+        INFO_STRIP, WORK_ORDER -> displayName
     }
 
     fun resolvedHeaderColor(): Int = if (headerColor != 0) headerColor else backgroundColor
@@ -84,7 +87,7 @@ enum class WatermarkTemplate(
         fun default(): WatermarkTemplate = PROPERTY_INSPECTION
 
         fun menuEntries(): List<WatermarkTemplate> = listOf(
-            PROPERTY_INSPECTION, DUTY, ENGINEERING
+            PROPERTY_INSPECTION, DUTY, ENGINEERING, INFO_STRIP, WORK_ORDER
         )
     }
 }

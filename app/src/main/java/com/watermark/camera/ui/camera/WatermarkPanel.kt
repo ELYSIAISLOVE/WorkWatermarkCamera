@@ -1,9 +1,33 @@
 package com.watermark.camera.ui.camera
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.Column
@@ -13,8 +37,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardActions
@@ -26,6 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -35,20 +58,13 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
-import com.watermark.camera.data.model.TimeStyle
 import com.watermark.camera.data.model.WatermarkConfig
-import com.watermark.camera.data.model.WatermarkPosition
 import com.watermark.camera.data.model.WatermarkTemplate
-import com.watermark.camera.ui.design.components.WmBottomSheet
-import com.watermark.camera.ui.design.components.WmChip
-import com.watermark.camera.ui.design.components.WmDivider
-import com.watermark.camera.ui.design.components.WmPrimaryButton
-import com.watermark.camera.ui.design.components.WmSectionHeader
-import com.watermark.camera.ui.design.components.WmSegmented
-import com.watermark.camera.ui.design.components.WmSliderRow
+import com.watermark.camera.data.watermark.WatermarkRenderer
 import com.watermark.camera.ui.design.tokens.WmSize
 import com.watermark.camera.ui.design.tokens.WmSpace
 import com.watermark.camera.ui.design.tokens.WmTypography
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -57,18 +73,15 @@ import kotlin.math.roundToInt
  * 一次性只开一个面板；字段只覆盖 D5 允许的时间/地点/自定义三项，
  * 不做多套项目配置（D8）。透明度与字号改动即时回写取景器预览。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WatermarkPanel(
     config: WatermarkConfig,
     onDismiss: () -> Unit,
     onTemplate: (WatermarkTemplate) -> Unit,
-    onTimeStyle: (TimeStyle) -> Unit,
     onToggleField: (String, Boolean) -> Unit,
     onTextFields: (String?, String?, String?) -> Unit,
     onTransparency: (Float) -> Unit,
     onFontScale: (Float) -> Unit,
-    onPosition: (WatermarkPosition) -> Unit,
     modifier: Modifier = Modifier,
     /**
      * True when the sheet was opened by tapping the watermark itself.  The
@@ -78,125 +91,100 @@ fun WatermarkPanel(
      */
     editContent: Boolean = false,
 ) {
-    WmBottomSheet(
+    var activeTab by rememberSaveable(editContent) { mutableStateOf(if (editContent) 1 else 0) }
+    val colors = WatermarkSheetPalette
+    WatermarkSheet(
         onDismiss = onDismiss,
         modifier = modifier,
-        title = if (editContent) "编辑内容" else "选择水印",
-        subtitle = if (editContent) {
-            "时间、地点和自定义文字改动即时生效"
-        } else {
-            "选择日常、现场或轻量样式，改动即时生效"
-        },
+        title = "水印",
+        subtitle = "修改会即时显示在取景框中",
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = WmSpace.pageMargin),
-        ) {
-            WmSectionHeader(title = "模板")
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(WmSpace.x2),
-            ) {
-                WatermarkTemplate.menuEntries().forEach { template ->
-                    WmChip(
-                        text = template.displayName,
-                        selected = template == config.template,
-                        onClick = { onTemplate(template) },
-                    )
-                }
-            }
-
-            WmSectionHeader(title = "时间样式")
-            WmSegmented(
-                options = TimeStyle.entries.map { it.displayName },
-                selectedIndex = TimeStyle.entries.indexOf(config.timeStyle).coerceAtLeast(0),
-                onSelect = { index -> TimeStyle.entries.getOrNull(index)?.let(onTimeStyle) },
+        Column(modifier = Modifier.fillMaxWidth()) {
+            WatermarkTabs(
+                options = listOf("样式", "内容"),
+                selectedIndex = activeTab,
+                onSelect = { activeTab = it },
             )
 
-            WmSectionHeader(title = "显示内容")
-            Column(verticalArrangement = Arrangement.spacedBy(WmSpace.x2)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(WmSpace.x2)) {
-                    FieldToggle(
-                        label = "时间",
-                        key = FIELD_TIME,
-                        config = config,
-                        onToggleField = onToggleField,
+            if (activeTab == 0) {
+                WatermarkSection(title = "模板")
+                WatermarkTemplatePicker(
+                    current = config.template,
+                    timeStyle = config.timeStyle,
+                    onSelect = onTemplate,
+                )
+
+                WatermarkSection(title = "外观")
+                WatermarkSlider(
+                    title = "不透明度",
+                    valueText = "${(config.clampedTransparency() * 100).roundToInt()}%",
+                    value = config.clampedTransparency(),
+                    onValueChange = onTransparency,
+                    valueRange = WatermarkConfig.MIN_TRANSPARENCY..WatermarkConfig.MAX_TRANSPARENCY,
+                )
+                val sizeRange = WatermarkRenderer.MIN_RENDER_SCALE..WatermarkRenderer.MAX_RENDER_SCALE
+                val sizeScale = config.clampedFontScale().coerceIn(sizeRange)
+                WatermarkSlider(
+                    title = "水印大小",
+                    valueText = String.format(Locale.ROOT, "%.2f×", sizeScale),
+                    value = sizeScale,
+                    onValueChange = onFontScale,
+                    valueRange = sizeRange,
+                )
+            } else {
+                WatermarkSection(title = "显示内容")
+                Column(verticalArrangement = Arrangement.spacedBy(WmSpace.x2)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(WmSpace.x2)) {
+                        FieldToggle(
+                            label = "时间",
+                            key = FIELD_TIME,
+                            config = config,
+                            onToggleField = onToggleField,
+                        )
+                        FieldToggle(
+                            label = "地点",
+                            key = FIELD_LOCATION,
+                            config = config,
+                            onToggleField = onToggleField,
+                        )
+                    }
+                }
+
+                WatermarkSection(title = "自定义文字")
+                Column(verticalArrangement = Arrangement.spacedBy(WmSpace.x2)) {
+                    WmTextField(
+                        value = config.name,
+                        label = "姓名 / 单位",
+                        onChange = { onTextFields(it, null, null) },
                     )
-                    FieldToggle(
-                        label = "地点",
-                        key = FIELD_LOCATION,
-                        config = config,
-                        onToggleField = onToggleField,
+                    WmTextField(
+                        value = config.projectName,
+                        label = "项目名称",
+                        onChange = { onTextFields(null, it, null) },
+                    )
+                    WmTextField(
+                        value = config.remark,
+                        label = "备注",
+                        lastField = true,
+                        onChange = { onTextFields(null, null, it) },
                     )
                 }
-            }
 
-            WmSectionHeader(title = "自定义文字")
-            Column(verticalArrangement = Arrangement.spacedBy(WmSpace.x2)) {
-                WmTextField(
-                    value = config.name,
-                    label = "姓名 / 单位",
-                    onChange = { onTextFields(it, null, null) },
-                )
-                WmTextField(
-                    value = config.projectName,
-                    label = "项目名称",
-                    onChange = { onTextFields(null, it, null) },
-                )
-                WmTextField(
-                    value = config.remark,
-                    label = "备注",
-                    lastField = true,
-                    onChange = { onTextFields(null, null, it) },
+                Spacer(Modifier.height(WmSpace.x3))
+                Text(
+                    text = "更换模板不会清空这里填写的文字",
+                    style = WmTypography.labelMedium,
+                    color = colors.muted,
                 )
             }
 
-            WmSectionHeader(title = "外观")
-            WmSliderRow(
-                title = "不透明度",
-                valueText = "${(config.clampedTransparency() * 100).roundToInt()}%",
-                value = config.clampedTransparency(),
-                onValueChange = onTransparency,
-                fineStep = 0.01f,
-                valueRange = WatermarkConfig.MIN_TRANSPARENCY..WatermarkConfig.MAX_TRANSPARENCY,
-            )
-            WmSliderRow(
-                title = "字号",
-                valueText = String.format("%.1fx", config.clampedFontScale()),
-                value = config.clampedFontScale(),
-                onValueChange = onFontScale,
-                fineStep = 0.1f,
-                valueRange = WatermarkConfig.MIN_FONT_SCALE..WatermarkConfig.MAX_FONT_SCALE,
-            )
-
-            WmSectionHeader(title = "位置")
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(WmSpace.x2),
-                verticalArrangement = Arrangement.spacedBy(WmSpace.x2),
-            ) {
-                WatermarkPosition.entries.forEach { position ->
-                    WmChip(
-                        text = positionLabel(position),
-                        selected = config.position == position,
-                        onClick = { onPosition(position) },
-                        minHeight = WmSize.templateChip,
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(WmSpace.x4))
-            WmDivider()
-            Spacer(Modifier.height(WmSpace.x3))
-            WmPrimaryButton(
-                text = "完成",
+            Spacer(Modifier.height(18.dp))
+            Button(
                 onClick = onDismiss,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(WmSpace.x6))
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+            ) { Text("完成", style = WmTypography.labelMedium) }
         }
     }
 }
@@ -209,12 +197,15 @@ private fun FieldToggle(
     onToggleField: (String, Boolean) -> Unit,
 ) {
     val visible = !config.isFieldHidden(key)
-    WmChip(
-        text = label,
-        selected = visible,
-        onClick = { onToggleField(key, !visible) },
-        contentDescription = "${label}：${if (visible) "已显示" else "已隐藏"}",
-    )
+    val palette = WatermarkSheetPalette
+    Box(
+        Modifier
+            .background(if (visible) palette.selected else palette.surface, RoundedCornerShape(10.dp))
+            .selectable(selected = visible, role = Role.Checkbox, onClick = { onToggleField(key, !visible) })
+            .semantics { contentDescription = "${label}：${if (visible) "已显示" else "已隐藏"}" }
+            .heightIn(min = 48.dp).padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = if (visible) palette.accent else palette.muted, style = WmTypography.labelMedium) }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -239,6 +230,15 @@ private fun WmTextField(
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = WatermarkSheetPalette.text,
+            unfocusedTextColor = WatermarkSheetPalette.text,
+            cursorColor = WatermarkSheetPalette.accent,
+            focusedBorderColor = WatermarkSheetPalette.accent,
+            unfocusedBorderColor = WatermarkSheetPalette.outline,
+            focusedLabelColor = WatermarkSheetPalette.accent,
+            unfocusedLabelColor = WatermarkSheetPalette.muted,
+        ),
         label = { Text(text = label, style = WmTypography.labelMedium) },
         singleLine = true,
         textStyle = WmTypography.bodyMedium,
@@ -255,13 +255,103 @@ private fun WmTextField(
     )
 }
 
+// Camera watermark styling is local; changing the system theme won't change this palette.
+internal object WatermarkSheetPalette {
+    val panel = Color(0xFF20292D)
+    val surface = Color(0xFF151F23)
+    val selected = Color(0xFF23443A)
+    val text = Color(0xFFEDF3F3)
+    val muted = Color(0xFFA5B5B8)
+    val accent = Color(0xFF8BDFBD)
+    val onAccent = Color(0xFF0D271F)
+    val outline = Color(0xFF455359)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WatermarkSheet(
+    onDismiss: () -> Unit,
+    modifier: Modifier,
+    title: String,
+    subtitle: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val p = WatermarkSheetPalette
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        modifier = modifier,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = p.panel,
+        contentColor = p.text,
+        tonalElevation = 0.dp,
+        dragHandle = {
+            Box(Modifier.padding(vertical = 10.dp).width(32.dp).height(4.dp)
+                .background(p.muted.copy(alpha = .6f), RoundedCornerShape(4.dp)))
+        },
+    ) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            Column(
+                Modifier.widthIn(max = WmSize.sheetMaxWidth).fillMaxWidth().imePadding()
+                    .navigationBarsPadding().verticalScroll(rememberScrollState())
+                    .padding(horizontal = WmSpace.x4, vertical = WmSpace.x3),
+            ) {
+                Text(title, style = WmTypography.titleLarge, modifier = Modifier.semantics { heading() })
+                Text(subtitle, style = WmTypography.bodySmall, color = p.muted)
+                Spacer(Modifier.height(12.dp))
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+private fun WatermarkTabs(options: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit) {
+    val p = WatermarkSheetPalette
+    Row(
+        Modifier.fillMaxWidth().background(p.surface, RoundedCornerShape(12.dp))
+            .padding(3.dp).selectableGroup(),
+    ) {
+        options.forEachIndexed { index, title ->
+            val selected = index == selectedIndex
+            Box(
+                Modifier.weight(1f).heightIn(min = 44.dp)
+                    .background(if (selected) p.selected else Color.Transparent, RoundedCornerShape(9.dp))
+                    .selectable(selected, role = Role.Tab, onClick = { onSelect(index) }),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(title, color = if (selected) p.accent else p.muted, style = WmTypography.labelMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun WatermarkSection(title: String) {
+    Text(title, style = WmTypography.titleMedium, color = WatermarkSheetPalette.text,
+        modifier = Modifier.padding(top = 16.dp, bottom = 6.dp).semantics { heading() })
+}
+
+@Composable
+private fun WatermarkSlider(
+    title: String, valueText: String, value: Float,
+    onValueChange: (Float) -> Unit, valueRange: ClosedFloatingPointRange<Float>,
+) {
+    val p = WatermarkSheetPalette
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(title, style = WmTypography.bodyMedium, color = p.text)
+            Text(valueText, style = WmTypography.labelMedium, color = p.accent)
+        }
+        Slider(
+            value = value, onValueChange = onValueChange, valueRange = valueRange,
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "$title $valueText" },
+            colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent,
+                inactiveTrackColor = p.outline),
+        )
+    }
+}
+
 private const val FIELD_TIME = "time"
 private const val FIELD_LOCATION = "location"
-
-internal fun positionLabel(position: WatermarkPosition): String = when (position) {
-    WatermarkPosition.TOP_LEFT -> "左上"
-    WatermarkPosition.TOP_RIGHT -> "右上"
-    WatermarkPosition.BOTTOM_LEFT -> "左下"
-    WatermarkPosition.BOTTOM_RIGHT -> "右下"
-    WatermarkPosition.CENTER -> "居中"
-}

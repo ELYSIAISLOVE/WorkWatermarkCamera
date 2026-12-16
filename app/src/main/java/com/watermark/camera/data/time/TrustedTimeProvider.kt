@@ -1,17 +1,20 @@
 package com.watermark.camera.data.time
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.SystemClock
 import android.provider.Settings
 import com.watermark.camera.domain.model.TrustedTime
 import com.watermark.camera.util.Logger
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -44,8 +47,7 @@ class TrustedTimeProvider @Inject constructor(
         private const val KEY_LAST_SYNC = "anchor_last_sync_at"
         private const val KEY_BOOT = "anchor_boot_count"
         private const val CONNECT_TIMEOUT_MS = 4_000
-        private const val MIN_SYNC_INTERVAL_MS = 5 * 60_000L
-        private const val PERIODIC_INTERVAL_MS = 60 * 60_000L
+        private const val TICK_INTERVAL_MS = 60_000L
         private const val DATE_HEADER_RESOLUTION_MS = 1_000L
         private const val MAX_ACCEPTABLE_RTT_MS = 5_000L
 
@@ -65,8 +67,10 @@ class TrustedTimeProvider @Inject constructor(
     @Volatile private var currentAnchor: TimeAnchorMath.Anchor? = null
     private val syncMutex = Mutex()
 
-    @Volatile
-    private var periodicJob: Job? = null
+    private val _syncing = MutableStateFlow(false)
+    val syncing = _syncing.asStateFlow()
+    private var lastAttemptElapsedMs: Long? = null
+    private var lastAttemptNetwork: Network? = null
 
     @Volatile
     private var endpoints: List<String> = DEFAULT_ENDPOINTS
@@ -83,53 +87,58 @@ class TrustedTimeProvider @Inject constructor(
         wallNow = System.currentTimeMillis()
     )
 
-    /**
-     * Try to (re)anchor against the network.
-     *
-     * @param force skip the [MIN_SYNC_INTERVAL_MS] throttle.
-     */
-    suspend fun syncNow(force: Boolean = false): TrustedTime = withContext(Dispatchers.IO) {
-        syncMutex.withLock {
-            val previous = readAnchor()
-            val wallNow = System.currentTimeMillis()
-            if (!force && previous != null && wallNow - previous.lastSyncAtMs in 0..MIN_SYNC_INTERVAL_MS) {
-                return@withLock now()
+    /** Calibrate only while the app is in use. Both opening and reconnecting wake it. */
+    suspend fun runAutomaticSync() = withContext(Dispatchers.IO) {
+        val connectivity = context.getSystemService(ConnectivityManager::class.java)
+            ?: return@withContext
+        val networkChanged = Channel<Unit>(Channel.CONFLATED)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                networkChanged.trySend(Unit)
             }
+        }
+        val registered = runCatching { connectivity.registerDefaultNetworkCallback(callback) }
+            .onFailure { Logger.w(TAG, "cannot watch network: ${it.message}") }.isSuccess
+        try {
+            while (currentCoroutineContext().isActive) {
+                // No network means no probe, and therefore no retry throttle on initial reconnect.
+                runCatching { connectivity.activeNetwork }.getOrNull()?.let { syncIfDue(it) }
+                withTimeoutOrNull(TICK_INTERVAL_MS) { networkChanged.receive() }
+            }
+        } finally {
+            if (registered) runCatching { connectivity.unregisterNetworkCallback(callback) }
+            networkChanged.close()
+        }
+        Unit
+    }
+
+    private suspend fun syncIfDue(network: Network) = syncMutex.withLock {
+        val elapsed = SystemClock.elapsedRealtime()
+        if (!shouldCalibrateTime(elapsed, readAnchor()?.elapsedMs, lastAttemptElapsedMs,
+                networkChanged = lastAttemptNetwork != network)) return@withLock
+
+        lastAttemptElapsedMs = elapsed
+        lastAttemptNetwork = network
+        _syncing.value = true
+        try {
             val anchor = probeAll()
             if (anchor == null) {
                 Logger.w(TAG, "time sync failed on ${endpoints.size} endpoints; keeping previous anchor")
-                return@withLock now()
+            } else {
+                saveAnchor(anchor)
+                Logger.i(TAG, "anchored: offset=${anchor.offsetMs}ms uncertainty=${anchor.uncertaintyMs}ms")
             }
-            saveAnchor(anchor)
-            Logger.i(
-                TAG,
-                "anchored: offset=${anchor.offsetMs}ms uncertainty=${anchor.uncertaintyMs}ms from $endpoints"
-            )
-            TimeAnchorMath.estimate(anchor, SystemClock.elapsedRealtime(), System.currentTimeMillis())
+        } finally {
+            _syncing.value = false
         }
-    }
-
-    /** Start background resync (idempotent). */
-    fun startPeriodicSync(scope: CoroutineScope, intervalMs: Long = PERIODIC_INTERVAL_MS) {
-        if (periodicJob?.isActive == true) return
-        periodicJob = scope.launch(Dispatchers.IO) {
-            while (isActive) {
-                runCatching { syncNow() }
-                delay(intervalMs)
-            }
-        }
-    }
-
-    fun stopPeriodicSync() {
-        periodicJob?.cancel()
-        periodicJob = null
     }
 
     // region probing
 
-    private fun probeAll(): TimeAnchorMath.Anchor? {
+    private suspend fun probeAll(): TimeAnchorMath.Anchor? {
         var best: Pair<TimeAnchorMath.Anchor, Long>? = null // anchor to rtt
         for (endpoint in endpoints) {
+            if (!currentCoroutineContext().isActive) break
             val sample = probe(endpoint) ?: continue
             if (best == null || sample.second < best.second) best = sample
             if (sample.second <= 200L) break // good enough, stop early
@@ -152,11 +161,12 @@ class TrustedTimeProvider @Inject constructor(
                 setRequestProperty("User-Agent", "WatermarkCamera time-sync")
                 setRequestProperty("Cache-Control", "no-cache")
             }
-            val localStart = System.currentTimeMillis()
+            val elapsedStart = SystemClock.elapsedRealtime()
             conn.connect()
             val serverMs = conn.getHeaderFieldDate("Date", 0L)
             val localEnd = System.currentTimeMillis()
-            val rtt = (localEnd - localStart).coerceAtLeast(0L)
+            val elapsedEnd = SystemClock.elapsedRealtime()
+            val rtt = elapsedEnd - elapsedStart
             if (serverMs <= 0L) {
                 Logger.w(TAG, "no Date header from $endpoint ($method)")
                 return null
@@ -167,9 +177,9 @@ class TrustedTimeProvider @Inject constructor(
             }
             val anchor = TimeAnchorMath.anchorFromProbe(
                 serverMs = serverMs,
-                localMidMs = localStart + rtt / 2,
+                localMidMs = localEnd - rtt / 2,
                 rttMs = rtt,
-                elapsedNow = SystemClock.elapsedRealtime(),
+                elapsedNow = elapsedEnd,
                 wallNow = localEnd,
                 dateResolutionMs = DATE_HEADER_RESOLUTION_MS
             )
@@ -218,7 +228,3 @@ class TrustedTimeProvider @Inject constructor(
 
     // endregion
 }
-
-// elapsedRealtime has no common origin across boots. Legacy entries lack a boot id.
-internal fun canRestoreAnchor(savedBoot: Int, boot: Int, savedElapsed: Long, elapsed: Long): Boolean =
-    boot >= 0 && savedBoot == boot && savedElapsed in 0L..elapsed

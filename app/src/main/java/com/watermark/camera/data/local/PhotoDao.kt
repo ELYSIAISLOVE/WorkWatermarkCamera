@@ -40,6 +40,9 @@ interface PhotoDao {
     @Query("SELECT uri FROM photos ORDER BY timestamp DESC, id DESC")
     suspend fun orderedUris(): List<String>
 
+    @Query("SELECT uri FROM photos WHERE timestamp >= :from AND timestamp < :until ORDER BY timestamp DESC, id DESC")
+    suspend fun orderedUrisBetween(from: Long, until: Long): List<String>
+
     @Query("SELECT * FROM photos WHERE uri IN (:uris) ORDER BY timestamp DESC, id DESC")
     suspend fun byUris(uris: List<String>): List<PhotoEntity>
 

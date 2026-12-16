@@ -84,7 +84,8 @@ data class LocationData(
     val provider: String,
     val timestamp: Long,
     val constellations: String = "",
-    val beidouUsed: Boolean = false
+    val beidouUsed: Boolean = false,
+    val elapsedRealtimeNanos: Long? = null,
 ) {
     fun coordinates(): String = String.format(
         java.util.Locale.US, "%.4f°%s, %.4f°%s",

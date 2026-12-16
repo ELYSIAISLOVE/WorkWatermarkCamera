@@ -1,7 +1,11 @@
 package com.watermark.camera.ui.camera
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
 import android.net.Uri
@@ -15,16 +19,24 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -42,11 +54,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.unit.dp
-import com.watermark.camera.data.model.WatermarkPosition
 import com.watermark.camera.ui.common.FeedbackHost
 import com.watermark.camera.ui.common.rememberFeedbackState
 import com.watermark.camera.ui.design.WmTheme
@@ -58,6 +73,7 @@ import com.watermark.camera.ui.design.tokens.WmSize
 import com.watermark.camera.ui.design.tokens.WmSpace
 import com.watermark.camera.ui.design.tokens.WmTypography
 import com.watermark.camera.util.OrientationHelper
+import com.watermark.camera.util.UiPrefs
 
 /**
  * P-01 相机页（docs/16 §4）。
@@ -68,12 +84,23 @@ import com.watermark.camera.util.OrientationHelper
 fun CameraScreen(
     onOpenGallery: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenRecent: (String) -> Unit,
     viewModel: CameraViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    CameraWindowBars()
     val state by viewModel.uiState.collectAsState()
     val feedback = rememberFeedbackState()
+    var gridLines by remember(context) { mutableStateOf(UiPrefs.gridLines(context)) }
+    DisposableEffect(context) {
+        val prefs = UiPrefs.get(context)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            gridLines = UiPrefs.gridLines(context)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
 
     var cameraGranted by remember {
         mutableStateOf(
@@ -83,6 +110,7 @@ fun CameraScreen(
     }
     var panelOpen by rememberSaveable { mutableStateOf(false) }
     var editContent by rememberSaveable { mutableStateOf(false) }
+    var placePanelOpen by rememberSaveable { mutableStateOf(false) }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
     val rotation = rememberDisplayRotation()
 
@@ -135,6 +163,11 @@ fun CameraScreen(
         )
     }
 
+    androidx.lifecycle.compose.LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        cameraGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        viewModel.loadRecentPhoto()
+    }
+
     // 预览：拿到 PreviewView 且已授权后启动；离开页面立刻释放，避免占用摄像头。
     LaunchedEffect(previewView, cameraGranted) {
         val view = previewView
@@ -149,7 +182,7 @@ fun CameraScreen(
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
             when (event) {
-                is CameraUiEvent.Saved -> feedback.show("照片已保存")
+                is CameraUiEvent.Saved -> feedback.show(event.message)
                 is CameraUiEvent.Message ->
                     if (event.isError) feedback.error(event.text) else feedback.show(event.text)
             }
@@ -159,31 +192,55 @@ fun CameraScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF101315))
-            .systemBarsPadding()
-            .displayCutoutPadding()
+            .background(Color.Black)
     ) {
         BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             val landscape = maxWidth > maxHeight
+            // The preview is measured against the whole window. Inset interactive elements,
+            // not the image: the transparent gesture indicator may overlay the picture.
+            val safeControls = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
+            val density = LocalDensity.current
+            val toolSafe = with(density) {
+                (if (landscape) safeControls.getLeft(density, LayoutDirection.Ltr)
+                else safeControls.getTop(density)).toDp()
+            }
+            val shutterSafe = with(density) {
+                (if (landscape) safeControls.getRight(density, LayoutDirection.Ltr)
+                else safeControls.getBottom(density)).toDp()
+            }
+            val chrome = cameraChromeBounds(
+                maxWidth.value, maxHeight.value, landscape,
+                toolsMin = 72f + toolSafe.value,
+                shutterMin = WmSize.controlRow.value + shutterSafe.value,
+            )
+            val toolBar = chrome.toolStrip.dp
+            val shutterBar = chrome.shutterStrip.dp
             val inset = ((minOf(maxWidth, maxHeight) - 208.dp) / 2).coerceIn(0.dp, 24.dp)
             val tools = if (landscape) {
                 Modifier.align(AbsoluteAlignment.CenterLeft)
-                    .fillMaxHeight().width(88.dp).padding(vertical = inset)
+                    .fillMaxHeight().width(toolBar)
+                    .windowInsetsPadding(safeControls.only(WindowInsetsSides.Left + WindowInsetsSides.Vertical))
+                    .padding(vertical = inset)
             } else {
-                Modifier.align(Alignment.TopCenter).fillMaxWidth().height(72.dp).padding(horizontal = inset)
+                Modifier.align(Alignment.TopCenter).fillMaxWidth().height(toolBar)
+                    .windowInsetsPadding(safeControls.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .padding(horizontal = inset)
             }
             val actions = if (landscape) {
                 Modifier.align(AbsoluteAlignment.CenterRight)
-                    .fillMaxHeight().width(WmSize.controlRow).padding(vertical = inset)
+                    .fillMaxHeight().width(shutterBar)
+                    .windowInsetsPadding(safeControls.only(WindowInsetsSides.Right + WindowInsetsSides.Vertical))
+                    .padding(vertical = inset)
             } else {
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(WmSize.controlRow)
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(shutterBar)
+                    .windowInsetsPadding(safeControls.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                     .padding(horizontal = inset)
             }
             val viewfinderContent: @Composable () -> Unit = {
                 Box(Modifier.fillMaxSize()) {
                     CameraViewFinder(
                         state = state,
-                        gridLines = false,
+                        gridLines = gridLines,
                         deviceOrientation = OrientationHelper.DeviceOrientation.PORTRAIT,
                         onPreviewAttached = { previewView = it },
                         onTapFocus = viewModel::tapToFocus,
@@ -192,10 +249,12 @@ fun CameraScreen(
                         modifier = Modifier.fillMaxSize(),
                     )
                     CameraStatusCapsule(
-                        locationText = state.locationText,
+                        locationText = state.watermarkLocationText,
                         timeBadge = state.timeBadge,
-                        onLocationClick = updateLocation,
-                        modifier = Modifier.align(Alignment.TopCenter).padding(WmSpace.x2),
+                        onLocationClick = { placePanelOpen = true },
+                        modifier = Modifier.align(Alignment.TopCenter)
+                            .then(if (landscape) Modifier.windowInsetsPadding(safeControls.only(WindowInsetsSides.Top)) else Modifier)
+                            .padding(WmSpace.x2),
                     )
                     DragHintBubble(
                         visible = state.dragHintVisible,
@@ -203,34 +262,30 @@ fun CameraScreen(
                     )
                 }
             }
-            BoxWithConstraints(
-                if (landscape) Modifier.fillMaxSize().padding(horizontal = WmSize.controlRow)
-                else Modifier.fillMaxSize().padding(top = 72.dp, bottom = WmSize.controlRow),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (landscape) {
-                    // 给纵排变焦键留单独一列，避免遮住取景画面和水印拖动区域。
-                    val zoomWidth = if (zoomOptions(state.minZoom, state.maxZoom).size > 1) 72.dp else 0.dp
-                    val previewHeight = minOf(maxHeight, (maxWidth - zoomWidth).coerceAtLeast(0.dp) * 0.75f)
-                    if (previewHeight > 0.dp) {
-                        Row(Modifier.height(previewHeight)) {
-                            Box(Modifier.fillMaxHeight().width(previewHeight * (4f / 3f))) {
-                                viewfinderContent()
-                            }
-                            if (zoomWidth > 0.dp) {
-                                ZoomChips(
-                                    ratio = state.zoomRatio,
-                                    min = state.minZoom,
-                                    max = state.maxZoom,
-                                    onSelect = viewModel::setZoomRatio,
-                                    vertical = true,
-                                    modifier = Modifier.fillMaxHeight().width(zoomWidth),
-                                )
-                            }
+            // Rotate the control strips without assigning any extra width to zoom.
+            // Pin the preview to the shutter strip so its dial touches the black edge.
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                BoxWithConstraints(
+                    if (landscape) Modifier.fillMaxSize().padding(start = toolBar, end = shutterBar)
+                    else Modifier.fillMaxSize().padding(top = toolBar, bottom = shutterBar),
+                    contentAlignment = if (landscape) AbsoluteAlignment.CenterRight else Alignment.BottomCenter,
+                ) {
+                    val frame = cameraFrameBounds(maxWidth.value, maxHeight.value, landscape)
+                    if (frame.width > 0f && frame.height > 0f) {
+                        Box(Modifier.size(frame.width.dp, frame.height.dp)) {
+                            viewfinderContent()
+                            CameraZoomDial(
+                                ratio = state.zoomRatio,
+                                min = state.minZoom,
+                                max = state.maxZoom,
+                                onSelect = viewModel::setZoomRatio,
+                                modifier = Modifier.align(
+                                    if (landscape) AbsoluteAlignment.CenterRight else Alignment.BottomCenter
+                                ),
+                                vertical = landscape,
+                            )
                         }
                     }
-                } else {
-                    Box(Modifier.aspectRatio(3f / 4f)) { viewfinderContent() }
                 }
             }
             CameraTopControls(
@@ -240,23 +295,16 @@ fun CameraScreen(
                 onToggleFlash = viewModel::toggleFlash,
                 onOpenSettings = onOpenSettings,
                 modifier = tools,
-            ) {
-                if (!landscape) {
-                    ZoomChips(
-                        ratio = state.zoomRatio,
-                        min = state.minZoom,
-                        max = state.maxZoom,
-                        onSelect = viewModel::setZoomRatio,
-                        modifier = Modifier.padding(horizontal = 64.dp),
-                    )
-                }
-            }
+            )
             CaptureRow(
                 vertical = landscape,
                 recentUri = state.recentPhotoUri,
                 canCapture = state.canCapture,
                 onOpenGallery = {
                     if (lifecycleOwner.lifecycle.currentState == Lifecycle.State.RESUMED) onOpenGallery()
+                },
+                onOpenRecent = { uri ->
+                    if (lifecycleOwner.lifecycle.currentState == Lifecycle.State.RESUMED) onOpenRecent(uri)
                 },
                 onCapture = viewModel::capture,
                 onWatermark = { editContent = false; panelOpen = true },
@@ -282,7 +330,7 @@ fun CameraScreen(
         if (state.phase == CameraPhase.ERROR) {
             ErrorCard(
                 message = state.errorMessage ?: "相机启动失败",
-                onRetry = viewModel::recoverFromError,
+                onRetry = { previewView?.let { viewModel.startPreview(lifecycleOwner, it.surfaceProvider, retry = true) } },
                 modifier = Modifier.align(Alignment.Center),
             )
         }
@@ -295,20 +343,30 @@ fun CameraScreen(
         )
     }
 
+    if (placePanelOpen) {
+        CameraPlaceSheet(
+            systemLocation = state.locationText,
+            manualPlace = state.manualPlace,
+            recentPlaces = state.recentPlaces,
+            onRefresh = updateLocation,
+            onSelect = { viewModel.useManualPlace(it); placePanelOpen = false },
+            onUseSystem = { viewModel.clearManualPlace(); placePanelOpen = false },
+            onDismiss = { placePanelOpen = false },
+        )
+    }
+
     if (panelOpen) {
         WatermarkPanel(
             editContent = editContent,
             config = state.config,
             onDismiss = { panelOpen = false },
             onTemplate = viewModel::applyTemplate,
-            onTimeStyle = viewModel::applyTimeStyle,
             onToggleField = viewModel::toggleField,
             onTextFields = { name, project, remark ->
                 viewModel.setTextFields(name, project, remark)
             },
             onTransparency = viewModel::setTransparency,
             onFontScale = viewModel::setFontScale,
-            onPosition = { position: WatermarkPosition -> viewModel.setPosition(position) },
         )
     }
 }
@@ -395,4 +453,53 @@ private fun ErrorCard(message: String, onRetry: () -> Unit, modifier: Modifier =
             )
         }
     }
+}
+
+
+/** Keep this camera immersive without hiding the navigation gesture or affecting other pages. */
+@Composable
+private fun CameraWindowBars() {
+    val view = LocalView.current
+    val owner = LocalLifecycleOwner.current
+    val activity = remember(view) { view.context.findCameraActivity() }
+    DisposableEffect(activity, view, owner) {
+        val window = activity?.window ?: return@DisposableEffect onDispose {}
+        val controller = WindowCompat.getInsetsController(window, view)
+        val status = WindowInsetsCompat.Type.statusBars()
+        var priorBehavior: Int? = null
+        var priorLightNav = false
+        fun hide() {
+            if (priorBehavior != null) return
+            priorBehavior = controller.systemBarsBehavior
+            priorLightNav = controller.isAppearanceLightNavigationBars
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.isAppearanceLightNavigationBars = false
+            controller.hide(status)
+        }
+        fun restore() {
+            val behavior = priorBehavior ?: return
+            priorBehavior = null
+            controller.show(status)
+            controller.systemBarsBehavior = behavior
+            controller.isAppearanceLightNavigationBars = priorLightNav
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> hide()
+                Lifecycle.Event.ON_PAUSE -> restore()
+                else -> Unit
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose {
+            owner.lifecycle.removeObserver(observer)
+            restore()
+        }
+    }
+}
+
+private tailrec fun Context.findCameraActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> if (baseContext === this) null else baseContext.findCameraActivity()
+    else -> null
 }

@@ -1,0 +1,62 @@
+package com.watermark.camera.ui.camera
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import com.watermark.camera.ui.design.WmTheme
+import com.watermark.camera.ui.design.components.WmBottomSheet
+import com.watermark.camera.ui.design.components.WmPrimaryButton
+import com.watermark.camera.ui.design.components.WmSectionHeader
+import com.watermark.camera.ui.design.tokens.WmTypography
+
+@Composable
+internal fun CameraPlaceSheet(
+    systemLocation: String,
+    manualPlace: String?,
+    recentPlaces: List<String>,
+    onRefresh: () -> Unit,
+    onSelect: (String) -> Unit,
+    onUseSystem: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var label by rememberSaveable { mutableStateOf(manualPlace.orEmpty()) }
+    WmBottomSheet(onDismiss = onDismiss, title = "水印地点", subtitle = "可以离线填写店名；只改水印文字，不改实测坐标。") {
+        WmSectionHeader(title = "系统定位")
+        Text(systemLocation, style = WmTypography.bodyMedium, color = WmTheme.colors.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(onClick = onRefresh) { Text("刷新或授权") }
+            if (manualPlace != null) {
+                TextButton(onClick = onUseSystem) { Text("恢复系统地址") }
+            }
+        }
+        WmSectionHeader(title = "店铺或项目")
+        OutlinedTextField(
+            value = label,
+            onValueChange = { label = it.take(48) },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("手动填写") },
+            singleLine = true,
+        )
+        WmPrimaryButton(
+            text = "使用并记为常用地点",
+            onClick = { onSelect(label) },
+            enabled = label.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (recentPlaces.isNotEmpty()) {
+            WmSectionHeader(title = "本机常用地点")
+            recentPlaces.forEach { place ->
+                TextButton(onClick = { onSelect(place) }) { Text(place) }
+            }
+        }
+    }
+}

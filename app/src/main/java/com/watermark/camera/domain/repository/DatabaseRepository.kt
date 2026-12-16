@@ -75,6 +75,9 @@ interface DatabaseRepository {
     /** 保留系统当前可见的照片，按时间倒序，回收站恢复后可再次出现。 */
     suspend fun visibleUris(): List<String>
 
+    suspend fun visibleUrisBetween(from: Long, until: Long): List<String> =
+        photosFor(visibleUris()).filter { it.timestamp >= from && it.timestamp < until }.map { it.uri }
+
     /** 按快照的 URI 顺序加载照片。 */
     suspend fun photosFor(uris: List<String>): List<PhotoEntity>
 

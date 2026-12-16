@@ -1,6 +1,8 @@
 package com.watermark.camera.ui.camera
 
 import android.content.Context
+import android.location.Location
+import android.os.SystemClock
 import androidx.camera.core.Preview
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Lifecycle
@@ -35,6 +37,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -86,6 +89,19 @@ class CameraViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(CameraUiState())
     val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
 
+    private val zoomUpdates = Channel<Float>(Channel.CONFLATED)
+
+    init {
+        viewModelScope.launch {
+            for (target in zoomUpdates) {
+                cameraRepository.setZoomRatio(target)
+                // Keep preview updates ordered and discard superseded pointer positions.
+                delay(16)
+            }
+        }
+    }
+
+
     private val _events = MutableSharedFlow<CameraUiEvent>(
         replay = 0,
         extraBufferCapacity = 4,
@@ -96,11 +112,56 @@ class CameraViewModel @Inject constructor(
     private val saveQueueCount = AtomicInteger(0)
     private val processSemaphore = Semaphore(1)
     private val captureMutex = Mutex()
+    private val previewMutex = Mutex()
 
     private var deviceOrientation: OrientationHelper.DeviceOrientation =
         OrientationHelper.DeviceOrientation.PORTRAIT
 
     private var locationData: LocationData? = null
+    private var placeAnchor: LocationData? = null
+    private val placePrefs = appContext.getSharedPreferences("watermark_places", Context.MODE_PRIVATE)
+
+    private fun readRecentPlaces(): List<String> = runCatching {
+        val data = org.json.JSONArray(placePrefs.getString("names_v1", "[]") ?: "[]")
+        List(data.length().coerceAtMost(12)) { data.getString(it) }.filter { it.isNotBlank() }.distinct()
+    }.getOrDefault(emptyList())
+
+    fun useManualPlace(label: String) {
+        val clean = label.trim().replace(Regex("[\\r\\n]+"), " ").take(48)
+        if (clean.isBlank()) return
+        placeAnchor = currentEvidenceFix()?.takeIf(::canMatchPlace)
+        val recent = (listOf(clean) + _uiState.value.recentPlaces).distinct().take(12)
+        placePrefs.edit().putString("names_v1", org.json.JSONArray(recent).toString()).apply()
+        _uiState.update { it.copy(manualPlace = clean, recentPlaces = recent) }
+    }
+
+    fun clearManualPlace() {
+        placeAnchor = null
+        _uiState.update { it.copy(manualPlace = null) }
+    }
+
+    private fun canMatchPlace(fix: LocationData): Boolean =
+        fix.accuracy?.let { it in 0f..80f } == true
+
+    private fun currentEvidenceFix(): LocationData? = locationData?.takeIf { fix ->
+        fix.elapsedRealtimeNanos?.let { SystemClock.elapsedRealtimeNanos() - it in 0L..30_000_000_000L } == true
+    }
+
+    private fun checkManualPlace(fix: LocationData) {
+        if (_uiState.value.manualPlace == null || !canMatchPlace(fix)) return
+        val origin = placeAnchor
+        if (origin == null) {
+            placeAnchor = fix
+            return
+        }
+        val distance = FloatArray(1)
+        Location.distanceBetween(origin.latitude, origin.longitude, fix.latitude, fix.longitude, distance)
+        val margin = (origin.accuracy ?: 0f) + (fix.accuracy ?: 0f)
+        if (distance[0] > maxOf(120f, margin * 1.5f)) {
+            clearManualPlace()
+            emit(CameraUiEvent.Message("位置已变化，请重新选择地点"))
+        }
+    }
 
     private var clockJob: Job? = null
     private var locationJob: Job? = null
@@ -112,6 +173,7 @@ class CameraViewModel @Inject constructor(
             it.copy(
                 cameraPermissionGranted = cameraRepository.hasCameraPermission(),
                 dragHintVisible = !UiPrefs.hintDragSeen(appContext),
+                recentPlaces = readRecentPlaces(),
             )
         }
         observeCameraState()
@@ -290,6 +352,7 @@ class CameraViewModel @Inject constructor(
                     }
                 } finally {
                     locationData = null
+                    clearManualPlace()
                     _uiState.update { it.copy(locationState = LocationUiState.LOADING, locationText = "定位中…") }
                 }
             }
@@ -318,6 +381,7 @@ class CameraViewModel @Inject constructor(
             getLocationUseCase.getLocationWithText { fix ->
                 if (!locationUnavailable()) {
                     locationData = fix
+                    checkManualPlace(fix)
                     _uiState.update { it.copy(locationState = LocationUiState.OK, locationText = fix.coordinates()) }
                 }
             }
@@ -349,35 +413,47 @@ class CameraViewModel @Inject constructor(
 
     // ---------------------------------------------------------------- 取景与相机
 
-    fun startPreview(lifecycleOwner: LifecycleOwner, surfaceProvider: Preview.SurfaceProvider) {
-        _uiState.update { it.copy(cameraPermissionGranted = cameraRepository.hasCameraPermission()) }
-        if (!cameraRepository.hasCameraPermission()) return
+    fun startPreview(
+        lifecycleOwner: LifecycleOwner,
+        surfaceProvider: Preview.SurfaceProvider,
+        retry: Boolean = false,
+    ) {
+        val granted = cameraRepository.hasCameraPermission()
+        _uiState.update { it.copy(cameraPermissionGranted = granted) }
+        if (!granted) return
         viewModelScope.launch {
-            runCatching { cameraRepository.startPreview(lifecycleOwner, surfaceProvider) }
-                .onFailure {
-                    Logger.e(TAG, "startPreview failed", it)
-                    _uiState.update { s -> s.copy(phase = CameraPhase.ERROR, errorMessage = it.message) }
+            previewMutex.withLock {
+                if (lifecycleOwner.lifecycle.currentState == Lifecycle.State.DESTROYED) return@withLock
+                _uiState.update { it.copy(phase = CameraPhase.STARTING, errorMessage = null) }
+                try {
+                    if (retry) cameraRepository.stopPreview()
+                    cameraRepository.startPreview(lifecycleOwner, surfaceProvider).getOrThrow()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Logger.e(TAG, "startPreview failed", error)
+                    _uiState.update { it.copy(phase = CameraPhase.ERROR, errorMessage = error.message) }
                 }
+            }
         }
-        observeLocation(lifecycleOwner)
+        if (!retry) observeLocation(lifecycleOwner)
     }
 
     fun stopPreview() {
-        viewModelScope.launch { runCatching { cameraRepository.stopPreview() } }
+        zoomUpdates.tryReceive()
+        viewModelScope.launch {
+            previewMutex.withLock { cameraRepository.stopPreview() }
+        }
         locationJob?.cancel()
         locationJob = null
     }
 
-    fun recoverFromError() {
-        _uiState.update { it.copy(phase = CameraPhase.STARTING, errorMessage = null) }
-        viewModelScope.launch { runCatching { cameraRepository.stopPreview() } }
-    }
-
     fun setZoomRatio(ratio: Float) {
+        if (!ratio.isFinite()) return
         val state = _uiState.value
         val clamped = ratio.coerceIn(state.minZoom, state.maxZoom)
         _uiState.update { it.copy(zoomRatio = clamped) }
-        viewModelScope.launch(Dispatchers.IO) { runCatching { cameraRepository.setZoomRatio(clamped) } }
+        zoomUpdates.trySend(clamped)
     }
 
     fun toggleFlash() {
@@ -420,8 +496,12 @@ class CameraViewModel @Inject constructor(
         locationUnavailable()
         val frozen = _uiState.value
         val frozenConfig = frozen.config
-        val frozenLocation = frozen.locationText
-        val frozenLocationData = locationData
+        val frozenLocationData = currentEvidenceFix()
+        val frozenLocation = when {
+            frozen.manualPlace != null -> frozen.watermarkLocationText
+            frozenLocationData != null && frozen.locationState == LocationUiState.OK -> frozen.locationText
+            else -> "未获取位置"
+        }
         val frozenOrientation = deviceOrientation
         val frozenTrustedTime = trustedTimeProvider.now()
 
@@ -447,8 +527,16 @@ class CameraViewModel @Inject constructor(
                                     trustedTime = frozenTrustedTime,
                                 )
                             )
-                            processed.onSuccess { uri ->
-                                emit(CameraUiEvent.Saved(uri.toString()))
+                            processed.onSuccess { photo ->
+                                val uri = photo.uri.toString()
+                                _uiState.update { it.copy(recentPhotoUri = uri) }
+                                val note = when {
+                                    !photo.exifWritten && !photo.indexed -> "照片已存到系统相册，但未写入校验信息，应用相册可能暂不可见"
+                                    !photo.exifWritten -> "照片已保存，但未写入校验信息"
+                                    !photo.indexed -> "照片已存到系统相册，应用相册可能暂不可见"
+                                    else -> "照片已保存"
+                                }
+                                emit(CameraUiEvent.Saved(uri, note))
                             }.onFailure { error ->
                                 Logger.e(TAG, "Save failed", error)
                                 runCatching { result.close() }
@@ -530,6 +618,6 @@ class CameraViewModel @Inject constructor(
 
 /** 一次性事件：只在 Snackbar / 导航处消费，不参与界面状态。 */
 sealed interface CameraUiEvent {
-    data class Saved(val uri: String) : CameraUiEvent
+    data class Saved(val uri: String, val message: String) : CameraUiEvent
     data class Message(val text: String, val isError: Boolean = false) : CameraUiEvent
 }

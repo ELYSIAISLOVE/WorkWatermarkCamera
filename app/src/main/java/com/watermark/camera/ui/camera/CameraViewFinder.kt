@@ -102,7 +102,7 @@ fun CameraViewFinder(
 
         WatermarkOverlayBridge(
             config = state.config,
-            locationText = state.locationText,
+            locationText = state.watermarkLocationText,
             timeMs = state.timeMs,
             timeBadge = state.timeBadge,
             deviceOrientation = deviceOrientation,

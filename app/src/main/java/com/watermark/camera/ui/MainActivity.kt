@@ -8,9 +8,15 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.watermark.camera.data.time.TrustedTimeProvider
 import com.watermark.camera.ui.design.WmTheme
 import com.watermark.camera.util.UiPrefs
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
+import kotlinx.coroutines.launch
 
 /**
  * 应用外壳（docs/16 §2）。
@@ -22,10 +28,15 @@ import dagger.hilt.android.AndroidEntryPoint
 @AndroidEntryPoint
 class MainActivity : AppCompatActivity() {
 
+    @Inject lateinit var trustedTimeProvider: TrustedTimeProvider
+
     override fun onCreate(savedInstanceState: Bundle?) {
         UiPrefs.applyTheme(this)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { trustedTimeProvider.runAutomaticSync() }
+        }
         setContent {
             WmTheme {
                 val view = LocalView.current

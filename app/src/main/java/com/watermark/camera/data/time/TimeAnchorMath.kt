@@ -93,3 +93,21 @@ object TimeAnchorMath {
         lastSyncAtMs = wallNow
     )
 }
+
+/** Testable monotonic policy: refresh before freshness expires, and rate-limit failures. */
+internal fun shouldCalibrateTime(
+    elapsedNow: Long,
+    anchorElapsed: Long?,
+    lastAttemptElapsed: Long?,
+    networkChanged: Boolean,
+): Boolean {
+    val refreshAge = TimeAnchorMath.DEFAULT_FRESH_WINDOW_MS - 2 * 60_000L
+    if (anchorElapsed != null && elapsedNow - anchorElapsed in 0 until refreshAge) return false
+    if (lastAttemptElapsed == null) return true
+    val retryDelay = if (networkChanged) 30_000L else 5 * 60_000L
+    return elapsedNow - lastAttemptElapsed >= retryDelay
+}
+
+// elapsedRealtime has no common origin across boots. Legacy entries lack a boot id.
+internal fun canRestoreAnchor(savedBoot: Int, boot: Int, savedElapsed: Long, elapsed: Long): Boolean =
+    boot >= 0 && savedBoot == boot && savedElapsed in 0L..elapsed

@@ -66,6 +66,7 @@ fun WatermarkApp(navController: NavHostController = rememberNavController()) {
             CameraScreen(
                 onOpenGallery = { navController.navigate(Routes.GALLERY) { launchSingleTop = true } },
                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                onOpenRecent = { uri -> navController.navigate(Routes.viewer(uri)) { launchSingleTop = true } },
             )
         }
 
@@ -82,7 +83,7 @@ fun WatermarkApp(navController: NavHostController = rememberNavController()) {
                         }
                     }
                 },
-                onOpenViewer = { uri -> navController.navigate(Routes.viewer(uri)) },
+                onOpenViewer = { uri, filter -> navController.navigate(Routes.viewer(uri, filter.name)) },
                 onSendToCollage = { uris ->
                     CollageHandoff.put(uris)
                     navController.navigate(Routes.COLLAGE)
@@ -92,13 +93,16 @@ fun WatermarkApp(navController: NavHostController = rememberNavController()) {
 
         composable(
             route = Routes.VIEWER,
-            arguments = listOf(navArgument(Routes.ARG_URI) { type = NavType.StringType }),
-        ) { viewer ->
+            arguments = listOf(
+                navArgument(Routes.ARG_URI) { type = NavType.StringType },
+                navArgument(Routes.ARG_FILTER) { type = NavType.StringType; nullable = true; defaultValue = null },
+            ),
+        ) {
             PhotoViewerScreen(
                 onBack = { navController.popBackStack() },
-                onDeleted = {
+                onDeleted = { deletedUri ->
                     navController.previousBackStackEntry?.takeIf { it.destination.route == Routes.GALLERY }
-                        ?.savedStateHandle?.set("deletedPhotoUri", viewer.arguments?.getString(Routes.ARG_URI))
+                        ?.savedStateHandle?.set("deletedPhotoUri", deletedUri)
                     navController.popBackStack()
                 },
             )

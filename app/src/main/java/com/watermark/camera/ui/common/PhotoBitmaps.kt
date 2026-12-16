@@ -63,12 +63,17 @@ object PhotoBitmaps {
                 sample *= 2
             }
 
+            // Bound decoded area as well as the short edge (long collages can be unusually tall).
+            while (bounds.outWidth.toLong() * bounds.outHeight / (sample.toLong() * sample) > 6_000_000L) {
+                sample *= 2
+            }
+
             val options = BitmapFactory.Options().apply {
                 inSampleSize = sample
                 inPreferredConfig = Bitmap.Config.RGB_565
             }
             BitmapFactory.decodeFile(path, options)
-        } catch (error: Throwable) {
+        } catch (error: Exception) {
             Logger.w(TAG, "decode failed: $path", error)
             null
         } catch (error: OutOfMemoryError) {

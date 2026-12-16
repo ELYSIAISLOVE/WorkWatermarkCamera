@@ -11,7 +11,7 @@ package com.watermark.camera.domain.model
 enum class TimeSource(val label: String) {
     NETWORK("可信时间"),
     OFFLINE_ANCHORED("离线推算"),
-    DEVICE("设备时间")
+    DEVICE("设备时间（未校准）")
 }
 
 /**

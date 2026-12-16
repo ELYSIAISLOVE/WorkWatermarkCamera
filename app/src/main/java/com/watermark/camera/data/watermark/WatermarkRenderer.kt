@@ -1,9 +1,12 @@
 package com.watermark.camera.data.watermark
 
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.text.TextPaint
+import android.text.TextUtils
 import android.graphics.Typeface
 import com.watermark.camera.data.model.TimeStyle
 import com.watermark.camera.data.model.WatermarkConfig
@@ -22,6 +25,8 @@ class WatermarkRenderer {
 
     companion object {
         private const val BASE_SHORT = 1080f
+        internal const val MIN_RENDER_SCALE = 0.85f
+        internal const val MAX_RENDER_SCALE = 2.2f
         /** 卡片最大宽度 = 取景区宽度的 62%（规范 §4.5）。 */
         private const val MAX_CARD_W_RATIO = 0.62f
         /** 与取景区边缘的安全间距：约 12dp（按 360dp 基准短边计）。 */
@@ -73,6 +78,8 @@ class WatermarkRenderer {
         DAILY,
         FIELD_CARD,
         LIGHT,
+        INFO_STRIP,
+        WORK_ORDER,
     }
 
     /**
@@ -96,6 +103,8 @@ class WatermarkRenderer {
     private fun stampStyle(template: WatermarkTemplate): StampStyle = when (template) {
         WatermarkTemplate.DUTY -> StampStyle.FIELD_CARD
         WatermarkTemplate.ENGINEERING -> StampStyle.LIGHT
+        WatermarkTemplate.INFO_STRIP -> StampStyle.INFO_STRIP
+        WatermarkTemplate.WORK_ORDER -> StampStyle.WORK_ORDER
         else -> StampStyle.DAILY
     }
 
@@ -276,7 +285,7 @@ class WatermarkRenderer {
         if (areaWidth <= 1f || areaHeight <= 1f) return null
         val short = minOf(areaWidth, areaHeight)
         val scale = (short / BASE_SHORT).coerceIn(0.32f, 1.5f)
-        val user = config.clampedFontScale().coerceIn(0.85f, 2.2f)
+        val user = config.clampedFontScale().coerceIn(MIN_RENDER_SCALE, MAX_RENDER_SCALE)
         // The proposal uses one compact, image-first mark rather than a form
         // card.  Keep all dimensions in short-edge units so the preview and
         // burn-in paths remain geometrically isomorphic (M1 contract).
@@ -284,6 +293,9 @@ class WatermarkRenderer {
         // legible while the 3.4em clock lands around 90px.
         val body = (22f * scale * user).coerceIn(13f, 48f)
         val content = stampContent(config, locationText, timeMs, timeBadge, previewMode)
+        if (config.template == WatermarkTemplate.INFO_STRIP || config.template == WatermarkTemplate.WORK_ORDER) {
+            return measureCompact(config, content, areaWidth, areaHeight, body)
+        }
         val timeSize = body * 3.4f
         val secondarySize = body * 0.92f
         val locationSize = body
@@ -409,6 +421,82 @@ class WatermarkRenderer {
         return lines.ifEmpty { listOf(text) }
     }
 
+    private val compactPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+
+    private fun measureCompact(
+        config: WatermarkConfig,
+        content: StampContent,
+        areaWidth: Float,
+        areaHeight: Float,
+        body: Float,
+    ): CardMetrics {
+        val workOrder = config.template == WatermarkTemplate.WORK_ORDER
+        val clock = if (config.isFieldHidden(FIELD_TIME)) "" else {
+            listOfNotNull(content.date, content.time).joinToString(" ")
+        }
+        val location = content.location.orEmpty()
+        val rows = buildList {
+            if (workOrder) {
+                val title = config.projectName.trim().ifEmpty { "工单记录" }
+                add(LineSpec(title, bold = true, scale = 1.22f))
+                listOf(clock, location).filter(String::isNotBlank).joinToString(" · ")
+                    .takeIf(String::isNotBlank)?.let { add(LineSpec(it, scale = .94f)) }
+                config.remark.trim().takeIf { it.isNotBlank() && it != title }
+                    ?.let { add(LineSpec(it, scale = .90f)) }
+            } else {
+                // The first two entries are the two sides of the same row.
+                add(LineSpec(clock, bold = true))
+                add(LineSpec(location.ifBlank { config.projectName.trim() }))
+            }
+            content.badge?.let { add(LineSpec(it, scale = .82f)) }
+        }
+        val width = areaWidth * if (workOrder) .62f else .91f
+        val inset = minOf(body * .7f, width * .12f)
+        val lineCount = if (workOrder) rows.size else rows.size - 1
+        val height = minOf(body * (1.5f * lineCount + .76f), areaHeight * .8f)
+        val fontSize = minOf(body, height / (1.5f * lineCount + .76f))
+        val (left, top) = resolveOrigin(config, areaWidth, areaHeight, width, height)
+        return CardMetrics(left, top, width, height, inset, fontSize * .38f, fontSize,
+            fontSize * .2f, fontSize * if (workOrder) .4f else .15f, rows)
+    }
+
+    private fun drawCompact(canvas: Canvas, m: CardMetrics, config: WatermarkConfig) {
+        val workOrder = config.template == WatermarkTemplate.WORK_ORDER
+        val rect = RectF(m.left, m.top, m.left + m.width, m.top + m.height)
+        fillPaint.style = Paint.Style.FILL
+        fillPaint.shader = null
+        val opacity = config.clampedTransparency()
+        fillPaint.color = withAlpha(config.template.backgroundColor, opacity)
+        canvas.drawRoundRect(rect, m.radius, m.radius, fillPaint)
+        val x = m.left + m.paddingH
+        val right = m.left + m.width - m.paddingH
+        val usable = (right - x).coerceAtLeast(0f)
+        val advance = m.fontSize * 1.5f
+        val y = m.top + m.paddingV + m.fontSize * 1.17f
+        fun draw(line: LineSpec, position: Float, baseline: Float, width: Float, align: Paint.Align) {
+            compactPaint.color = Color.WHITE
+            compactPaint.alpha = (255f * opacity).toInt()
+            compactPaint.typeface = Typeface.create(baseTypeface(config), if (line.bold) Typeface.BOLD else Typeface.NORMAL)
+            compactPaint.textSize = m.fontSize * line.scale
+            compactPaint.textAlign = align
+            val short = TextUtils.ellipsize(line.text.replace(Regex("[\\r\\n]+"), " "), compactPaint,
+                width.coerceAtLeast(0f), TextUtils.TruncateAt.END)
+            canvas.drawText(short.toString(), position, baseline, compactPaint)
+        }
+        if (workOrder) {
+            m.lines.forEachIndexed { i, line -> draw(line, x, y + i * advance, usable, Paint.Align.LEFT) }
+        } else {
+            val clock = m.lines[0]
+            val place = m.lines[1]
+            val gap = if (clock.text.isNotBlank() && place.text.isNotBlank()) m.paddingH else 0f
+            val clockWidth = if (place.text.isBlank()) usable else (usable - gap) * .46f
+            draw(clock, x, y, clockWidth, Paint.Align.LEFT)
+            val placeWidth = if (clock.text.isBlank()) usable else usable - clockWidth - gap
+            draw(place, right, y, placeWidth, Paint.Align.RIGHT)
+            m.lines.drop(2).forEachIndexed { i, line -> draw(line, right, y + (i + 1) * advance, usable, Paint.Align.RIGHT) }
+        }
+    }
+
     private fun drawCard(
         canvas: Canvas,
         m: CardMetrics,
@@ -418,6 +506,10 @@ class WatermarkRenderer {
         timeBadge: String = "",
         previewMode: Boolean = false
     ) {
+        if (config.template == WatermarkTemplate.INFO_STRIP || config.template == WatermarkTemplate.WORK_ORDER) {
+            drawCompact(canvas, m, config)
+            return
+        }
         val content = stampContent(config, locationText, timeMs, timeBadge, previewMode)
         val style = stampStyle(config.template)
         val body = m.fontSize

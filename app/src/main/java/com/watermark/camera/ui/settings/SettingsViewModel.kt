@@ -6,12 +6,13 @@ import androidx.lifecycle.viewModelScope
 import com.watermark.camera.data.time.TrustedTimeProvider
 import com.watermark.camera.domain.repository.DatabaseRepository
 import com.watermark.camera.domain.usecase.GetLocationUseCase
-import com.watermark.camera.util.Logger
 import com.watermark.camera.util.UiPrefs
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -35,10 +36,6 @@ class SettingsViewModel @Inject constructor(
     private val trustedTimeProvider: TrustedTimeProvider,
     private val getLocationUseCase: GetLocationUseCase,
 ) : ViewModel() {
-
-    private companion object {
-        const val TAG = "SettingsVM"
-    }
 
     private val _uiState = MutableStateFlow(
         SettingsUiState(
@@ -64,7 +61,18 @@ class SettingsViewModel @Inject constructor(
 
     init {
         refreshCounts()
-        refreshTime()
+        viewModelScope.launch {
+            trustedTimeProvider.syncing.collect {
+                _uiState.update { state -> state.copy(isSyncingTime = it) }
+                refreshTime()
+            }
+        }
+        viewModelScope.launch {
+            while (isActive) {
+                refreshTime()
+                delay(15_000L)
+            }
+        }
     }
 
     fun refreshCounts() {
@@ -76,25 +84,9 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun refreshTime() {
-        runCatching { trustedTimeProvider.now() }.onSuccess { now ->
-            _uiState.update { it.copy(timeBadge = now.badge(), timeSourceLabel = now.source.label) }
-        }.onFailure { Logger.w(TAG, "now failed: ${it.message}") }
-    }
-
-    fun syncTime() {
-        if (_uiState.value.isSyncingTime) return
-        _uiState.update { it.copy(isSyncingTime = true) }
-        viewModelScope.launch {
-            runCatching { trustedTimeProvider.syncNow(force = true) }
-                .onSuccess { _events.tryEmit(SettingsUiEvent.Message("时间已校准")) }
-                .onFailure { error ->
-                    Logger.w(TAG, "syncNow failed: ${error.message}")
-                    _events.tryEmit(SettingsUiEvent.Message("校准失败，将使用设备时间", isError = true))
-                }
-            _uiState.update { it.copy(isSyncingTime = false) }
-            refreshTime()
-        }
+    private fun refreshTime() {
+        val now = trustedTimeProvider.now()
+        _uiState.update { it.copy(timeBadge = now.badge(), timeSourceLabel = now.source.label) }
     }
 
     fun setThemeMode(mode: String) {

@@ -15,11 +15,14 @@ class CollageUiStateTest {
         }
     }
 
-    @Test fun gridRequiresAllCellsAndReportsUsedPhotos() {
+    @Test fun gridRequiresExactCountAndNeverTruncatesSelectedPhotos() {
         val state = CollageUiState(template = CollageTemplate.Grid4)
         assertFalse(state.copy(photoPaths = List(3) { "$it.jpg" }).canGenerate)
-        val filled = state.copy(photoPaths = List(5) { "$it.jpg" })
+        val filled = state.copy(photoPaths = List(4) { "$it.jpg" })
         assertTrue(filled.canGenerate)
         assertEquals(4, filled.usedCount)
+        val overfilled = state.copy(photoPaths = List(5) { "$it.jpg" })
+        assertFalse(overfilled.canGenerate)
+        assertEquals(5, overfilled.usedCount)
     }
 }

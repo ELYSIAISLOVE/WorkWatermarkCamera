@@ -92,6 +92,10 @@ class DatabaseRepositoryImpl @Inject constructor(
         media.visible(photoDao.orderedUris().distinct())
     }
 
+    override suspend fun visibleUrisBetween(from: Long, until: Long): List<String> = withContext(Dispatchers.IO) {
+        media.visible(photoDao.orderedUrisBetween(from, until).distinct())
+    }
+
     override suspend fun photosFor(uris: List<String>): List<PhotoEntity> = withContext(Dispatchers.IO) {
         uris.chunked(400).flatMap { chunk ->
             val rows = photoDao.byUris(chunk).distinctBy { it.uri }.associateBy { it.uri }

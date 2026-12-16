@@ -160,6 +160,8 @@ class ImageProcessingPipeline @Inject constructor(
         }
     }
 
+    data class PublishedPhoto(val uri: Uri, val exifWritten: Boolean)
+
     /**
      * Save processed photo to permanent storage and write EXIF.
      *
@@ -168,7 +170,7 @@ class ImageProcessingPipeline @Inject constructor(
      */
     suspend fun save(
         processedPhoto: ProcessedPhoto
-    ): Result<Uri> = withContext(Dispatchers.IO) {
+    ): Result<PublishedPhoto> = withContext(Dispatchers.IO) {
         try {
             // Save to MediaStore
             val uriResult = storageRepository.savePhoto(
@@ -184,12 +186,12 @@ class ImageProcessingPipeline @Inject constructor(
                     exifResult.fold(
                         onSuccess = {
                             Logger.i(TAG, "Photo saved with EXIF: $uri")
-                            Result.success(uri)
+                            Result.success(PublishedPhoto(uri, exifWritten = true))
                         },
                         onFailure = { exifError ->
                             Logger.w(TAG, "EXIF write failed, photo saved without metadata", exifError)
                             // Photo is saved even if EXIF fails - return success with warning
-                            Result.success(uri)
+                            Result.success(PublishedPhoto(uri, exifWritten = false))
                         }
                     )
                 },
