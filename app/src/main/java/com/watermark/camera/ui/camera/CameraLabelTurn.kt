@@ -24,7 +24,7 @@ internal val LocalCameraLabelAngle = staticCompositionLocalOf<() -> Float> { { 0
 internal fun CameraLabelTurn(rotation: Int, content: @Composable () -> Unit) {
     val previousRotation = rememberSaveable { mutableIntStateOf(rotation) }
     val labelAngle = remember { Animatable(0f) }
-    val duration = WmTheme.motion.short
+    val duration = WmTheme.motion.medium
     LaunchedEffect(rotation, duration) {
         val delta = cameraLabelStartAngle(previousRotation.intValue, rotation)
         if (delta != 0f) {

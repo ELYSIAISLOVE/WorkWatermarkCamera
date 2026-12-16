@@ -1,6 +1,9 @@
 package com.watermark.camera.data.collage
 
 import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Path
+import android.graphics.Shader
 import android.graphics.Paint
 import android.graphics.Typeface
 import kotlin.random.Random
@@ -55,41 +58,24 @@ internal fun drawPaperCollageFrame(
     }
     paint.color = paper
     if (notebook) {
-        paint.color = 0xFFE4DCC1.toInt()
-        canvas.drawRoundRect(11f, 34f, width - 11f, total - 6f, radius, radius, paint)
-        paint.color = 0xFFF1E8D4.toInt()
-        canvas.drawRoundRect(4f, 30f, width - 4f, total - 13f, radius, radius, paint)
-        paint.color = paper
-        canvas.drawRoundRect(0f, 25f, width, total - 20f, radius, radius, paint)
-        // Square ruling only in the header and the footer, never on photos.
-        val headerEnd = pad + header - 9f
-        paint.color = 0x187B9AA5
-        paint.strokeWidth = 1.5f
-        for (x in 24..width.toInt() step 41) canvas.drawLine(x.toFloat(), 50f, x.toFloat(), headerEnd, paint)
-        for (y in 54..headerEnd.toInt() step 41) canvas.drawLine(14f, y.toFloat(), width - 14f, y.toFloat(), paint)
-        for (i in 0 until 8) {
-            val x = pad + (i + .5f) * (width - 2f * pad) / 8f
-            paint.color = 0xFFA3987C.toInt()
-            canvas.drawOval(x - 17f, 40f, x + 17f, 62f, paint)
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 7f
-            paint.color = 0xFF3C535A.toInt()
-            canvas.drawRoundRect(x - 12f, 6f, x + 12f, 54f, 12f, 12f, paint)
-            paint.color = 0xFFADBDC2.toInt()
-            paint.strokeWidth = 2f
-            canvas.drawRoundRect(x - 9f, 7f, x + 9f, 52f, 9f, 9f, paint)
-            paint.style = Paint.Style.FILL
-        }
+        drawSpiralMaterial(canvas, paint, width, total, pad, header, radius)
     } else {
+        paint.shader = if (blue) LinearGradient(0f, 0f, width, 470f,
+            0xFFF2F5FA.toInt(), 0xFFFFFEFA.toInt(), Shader.TileMode.CLAMP)
+        else LinearGradient(0f, 0f, width, 470f,
+            intArrayOf(0xFFF0DFC1.toInt(), 0xFFFAF3E3.toInt(), 0xFFEDE0C4.toInt()),
+            floatArrayOf(0f, .64f, 1f), Shader.TileMode.CLAMP)
         canvas.drawRoundRect(0f, 0f, width, total, radius, radius, paint)
+        paint.shader = null
         if (!blue) {
             // Fixed faint fibers around the frame for an understated paper effect.
             val grain = Random(1974)
             paint.color = 0x239A865A
             paint.strokeWidth = 1f
-            repeat(360) {
-                val x = grain.nextFloat() * width
-                val y = if (x < pad || x > width - pad) grain.nextFloat() * total else grain.nextFloat() * (pad + header)
+            repeat(620) {
+                val x = 18f + grain.nextFloat() * (width - 44f)
+                val y = if (it % 5 == 0) total - 68f + grain.nextFloat() * 58f
+                    else 18f + grain.nextFloat() * (pad + header - 38f)
                 canvas.drawLine(x, y, x + 2f + grain.nextFloat() * 6f, y + 1f, paint)
             }
             paint.color = muted
@@ -132,4 +118,66 @@ internal fun drawPaperCollageFrame(
     if (blue) rule(total - 17f, ink, 2f)
     paint.style = Paint.Style.FILL
     paint.textAlign = Paint.Align.LEFT
+}
+
+private fun drawSpiralMaterial(canvas: Canvas, p: Paint, w: Float, h: Float, inset: Float, header: Float, radius: Float) {
+    val rounded = radius.coerceAtLeast(12f)
+    val faceBottom = h - 21f
+    p.color = 0x22655132
+    canvas.drawRoundRect(7f, 35f, w - 2f, h - 3f, rounded, rounded, p)
+    for (page in 0..3) {
+        val dx = 6f - page * 1.2f
+        val bottom = h - 6f - page * 4f
+        p.color = if (page % 2 == 0) 0xFFE7DEC6.toInt() else 0xFFF5ECD7.toInt()
+        canvas.drawRoundRect(dx, 31f, w - dx, bottom, rounded, rounded, p)
+        p.color = 0x506B5A3A
+        p.strokeWidth = 1.4f
+        canvas.drawLine(dx + rounded, bottom - 1f, w - dx - rounded, bottom - 1f, p)
+    }
+    p.color = -1
+    p.shader = LinearGradient(0f, 25f, w, 163f,
+        intArrayOf(0xFFF5ECD5.toInt(), 0xFFFFFDF4.toInt(), 0xFFEEE5CD.toInt()),
+        floatArrayOf(0f, .57f, 1f), Shader.TileMode.CLAMP)
+    canvas.drawRoundRect(2f, 25f, w - 2f, faceBottom, rounded, rounded, p)
+    p.shader = null
+    val headEnd = inset + header - 9f
+    p.color = 0x277C9CB0
+    p.strokeWidth = 1.7f
+    for (x in 24..(w.toInt() - 20) step 34) {
+        canvas.drawLine(x.toFloat(), 61f, x.toFloat(), headEnd, p)
+        canvas.drawLine(x.toFloat(), h - 66f, x.toFloat(), faceBottom - 9f, p)
+    }
+    for (y in 69..headEnd.toInt() step 34) canvas.drawLine(14f, y.toFloat(), w - 14f, y.toFloat(), p)
+    canvas.drawLine(14f, h - 45f, w - 14f, h - 45f, p)
+    p.color = 0x608AA8B8
+    canvas.drawLine(inset - 10f, 67f, inset - 10f, headEnd, p)
+
+    // One open wire path and brushed-steel gradient, reused for every ring.
+    val hook = Path().apply {
+        moveTo(-11f, 49f); cubicTo(-19f, 39f, -20f, 9f, -8f, 5f)
+        cubicTo(3f, 0f, 17f, 7f, 16f, 23f); cubicTo(17f, 35f, 13f, 47f, 7f, 52f)
+    }
+    val metal = LinearGradient(0f, 4f, 0f, 53f,
+        intArrayOf(0xFFF3F6F7.toInt(), 0xFF939FA3.toInt(), 0xFF34454E.toInt(), 0xFFE0E8E9.toInt(), 0xFF46565E.toInt()),
+        floatArrayOf(0f, .2f, .49f, .69f, 1f), Shader.TileMode.CLAMP)
+    val cap = p.strokeCap
+    p.strokeCap = Paint.Cap.ROUND
+    repeat(8) { i ->
+        val x = inset + (i + .5f) * (w - 2f * inset) / 8f
+        val saved = canvas.save()
+        canvas.translate(x, 0f)
+        p.color = 0xFFDBC8A5.toInt(); canvas.drawOval(-20f, 40f, 21f, 65f, p)
+        p.color = 0xFF62523D.toInt(); canvas.drawOval(-16f, 42f, 17f, 60f, p)
+        p.color = 0xFF3E372D.toInt(); canvas.drawOval(-13f, 44f, 15f, 54f, p)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = 15f; p.color = 0x3B2B241A
+        val shadow = canvas.save()
+        canvas.translate(3f, 5f); canvas.drawPath(hook, p); canvas.restoreToCount(shadow)
+        p.strokeWidth = 11f; p.color = 0xFF35454D.toInt(); canvas.drawPath(hook, p)
+        p.strokeWidth = 8f; p.color = -1; p.shader = metal; canvas.drawPath(hook, p)
+        p.shader = null
+        p.style = Paint.Style.FILL
+        canvas.restoreToCount(saved)
+    }
+    p.strokeCap = cap
 }

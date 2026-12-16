@@ -3,6 +3,7 @@ package com.watermark.camera.ui.gallery
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
@@ -27,10 +28,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -47,6 +46,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.selected
+import com.watermark.camera.ui.guide.GuideStep
+import com.watermark.camera.ui.guide.guideTarget
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -59,7 +60,8 @@ import com.watermark.camera.ui.common.rememberFeedbackState
 import com.watermark.camera.ui.common.rememberPhotoThumbnail
 import com.watermark.camera.ui.design.WmTheme
 import com.watermark.camera.ui.design.components.WmSegmented
-import com.watermark.camera.ui.design.components.WmSecondaryButton
+import com.watermark.camera.ui.design.components.WmActionButton
+import com.watermark.camera.ui.design.components.drawPhotoSelectionMarker
 import com.watermark.camera.ui.design.components.WmEmptyState
 import com.watermark.camera.ui.design.components.WmTopBar
 import com.watermark.camera.ui.design.tokens.WmSize
@@ -131,10 +133,10 @@ fun GalleryScreen(
                 onBack = if (state.selectionMode) viewModel::clearSelection else onBack,
                 subtitle = if (state.selectionMode) null else "共 ${state.totalCount} 张",
                 actions = {
-                    TextButton(
-                        onClick = viewModel::sendSelectionToCollage,
+                    WmActionButton("拼图", R.drawable.ic_ui_collage, viewModel::sendSelectionToCollage,
                         enabled = !state.selectionMode || state.selectedCount >= 2,
-                    ) { Text("拼图") }
+                        modifier = Modifier.guideTarget(GuideStep.COLLAGE))
+
                 },
             )
 
@@ -283,17 +285,9 @@ private fun PhotoCell(
                         .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
                 )
             }
-            Icon(
-                painter = painterResource(
-                    if (selected) R.drawable.ic_ui_check_circle else R.drawable.ic_ui_check
-                ),
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(WmSpace.x1)
-                    .size(WmSize.iconBadge + 6.dp),
-            )
+            Canvas(Modifier.align(Alignment.TopEnd).padding(WmSpace.x1).size(WmSize.iconBadge + 6.dp)) {
+                drawPhotoSelectionMarker(center, size.minDimension / 2f, checked = selected)
+            }
         }
     }
 }
@@ -322,21 +316,9 @@ private fun SelectionBar(
         )
         Spacer(Modifier.height(WmSpace.x2))
         Row(horizontalArrangement = Arrangement.spacedBy(WmSpace.x2)) {
-            WmSecondaryButton(
-                text = if (allSelected) "取消全选" else "全选",
-                onClick = onSelectAll,
-                modifier = Modifier.weight(1f),
-            )
-            WmSecondaryButton(
-                text = "删除",
-                onClick = onDelete,
-                modifier = Modifier.weight(1f),
-            )
-            WmSecondaryButton(
-                text = "取消",
-                onClick = onCancel,
-                modifier = Modifier.weight(1f),
-            )
+            WmActionButton(if (allSelected) "取消全选" else "全选", R.drawable.ic_ui_select_all, onSelectAll)
+            WmActionButton("删除", R.drawable.ic_ui_delete, onDelete, enabled = count > 0)
+            WmActionButton("取消", R.drawable.ic_ui_close, onCancel)
         }
     }
 }

@@ -21,6 +21,7 @@ object UiPrefs {
     const val HINT_DRAG_SEEN = "hint_drag_seen"
     const val HINT_FILL_SEEN = "hint_fill_seen"
     const val ONBOARDING_SEEN = "onboarding_seen"
+    private const val FIRST_GUIDE_PENDING = "first_guide_pending"
 
     const val THEME_SYSTEM = "system"
     const val THEME_LIGHT = "light"
@@ -96,7 +97,25 @@ object UiPrefs {
         get(context).edit().putBoolean(HINT_FILL_SEEN, value).apply()
     }
 
-    fun setOnboardingSeen(context: Context, value: Boolean) {
-        get(context).edit().putBoolean(ONBOARDING_SEEN, value).apply()
+    internal fun firstGuideState(context: Context): FirstGuideState {
+        val prefs = get(context)
+        return FirstGuideState(prefs.getBoolean(ONBOARDING_SEEN, false), prefs.getBoolean(FIRST_GUIDE_PENDING, false))
+    }
+
+    fun completePermissionOnboarding(context: Context): Boolean {
+        val old = firstGuideState(context)
+        if (old.onboardingSeen) return old.pending
+        val updated = runCatching {
+            @Suppress("DEPRECATION")
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            old.completePermissions(info.firstInstallTime, info.lastUpdateTime)
+        }.getOrElse { old.completePermissions(0L, 0L) }
+        get(context).edit().putBoolean(ONBOARDING_SEEN, updated.onboardingSeen)
+            .putBoolean(FIRST_GUIDE_PENDING, updated.pending).apply()
+        return updated.pending
+    }
+
+    fun dismissFirstGuide(context: Context) {
+        get(context).edit().putBoolean(FIRST_GUIDE_PENDING, firstGuideState(context).dismissGuide().pending).apply()
     }
 }

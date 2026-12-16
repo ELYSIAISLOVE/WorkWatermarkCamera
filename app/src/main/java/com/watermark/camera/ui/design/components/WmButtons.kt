@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,12 +23,15 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.annotation.DrawableRes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -140,7 +144,7 @@ fun WmSecondaryButton(
                 painter = icon,
                 contentDescription = null,
                 modifier = Modifier.size(WmSize.iconSmall),
-                tint = colors.onSurface,
+                tint = if (enabled) colors.onSurface else colors.onSurfaceDisabled,
             )
             Spacer(Modifier.width(WmSpace.x2))
         }
@@ -285,4 +289,30 @@ fun WmOverlayCapsule(
             maxLines = 1,
         )
     }
+}
+
+/** Compact icon and visible label; the label supplies the sole accessibility description. */
+@Composable
+internal fun WmActionButton(
+    text: String,
+    @DrawableRes icon: Int,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.heightIn(min = 48.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+    ) {
+        WmActionLabel(icon, text)
+    }
+}
+
+@Composable
+internal fun WmActionLabel(@DrawableRes icon: Int, text: String) {
+    Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(16.dp))
+    Spacer(Modifier.width(5.dp))
+    Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }

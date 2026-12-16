@@ -58,6 +58,8 @@ import com.watermark.camera.ui.design.tokens.WmTypography
 import com.watermark.camera.util.Haptics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.watermark.camera.ui.guide.GuideStep
+import com.watermark.camera.ui.guide.guideTarget
 
 private val OverlayChip = Color(0x99000000)
 
@@ -81,7 +83,7 @@ fun CameraTopControls(
             )
         }
         CameraAction(
-            R.drawable.ic_camera_settings, null, "设置", onOpenSettings,
+            R.drawable.ic_ui_settings, "设置", "设置", onOpenSettings,
             Modifier.align(when {
                 !vertical -> Alignment.CenterEnd
                 else -> Alignment.TopCenter
@@ -190,6 +192,9 @@ fun CaptureRow(
         value = recentUri?.let { withContext(Dispatchers.IO) { PhotoLocator.resolve(context, it) } }
     }
     val thumb = rememberPhotoThumbnail(path = recentPath, width = WmSize.thumb, height = WmSize.thumb)
+    val captureGuide = Modifier.guideTarget(GuideStep.CAPTURE)
+    val albumGuide = Modifier.guideTarget(GuideStep.GALLERY)
+    val watermarkGuide = Modifier.guideTarget(GuideStep.WATERMARK)
     BoxWithConstraints(
         modifier = modifier,
         contentAlignment = Alignment.Center,
@@ -200,7 +205,7 @@ fun CaptureRow(
         ShutterButton(
             enabled = canCapture,
             onClick = onCapture,
-            modifier = Modifier.align(Alignment.Center),
+            modifier = Modifier.align(Alignment.Center).size(shutterTouch).then(captureGuide),
             touchSize = shutterTouch,
         )
         Box(
@@ -210,6 +215,7 @@ fun CaptureRow(
                         else -> Alignment.BottomCenter
                 })
                 .size(WmSize.touchTarget)
+                .then(albumGuide)
                 .clip(RoundedCornerShape(WmRadius.medium))
                 .border(1.dp, WmTheme.colors.outline, RoundedCornerShape(WmRadius.medium))
                 .background(WmTheme.colors.surfaceVariant)
@@ -243,7 +249,7 @@ fun CaptureRow(
             Modifier.align(when {
                 !vertical -> Alignment.CenterEnd
                 else -> Alignment.TopCenter
-            }),
+            }).sizeIn(minWidth = 56.dp, minHeight = 56.dp).then(watermarkGuide),
         )
     }
 }

@@ -1,8 +1,11 @@
 package com.watermark.camera.data.watermark
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -31,6 +34,28 @@ class WatermarkRenderer(context: Context) {
             bundled ?: Typeface.createFromAsset(context.assets, "fonts/watermark_sans_sc.otf").also { bundled = it }
         }
         private val PROJECT_KEYS = setOf("project", "item", "post", "jobId")
+
+        /** Shared, opaque paper tile; stamp transparency is still applied once by the fill. */
+        private val paperTile by lazy {
+            val size = 128
+            val base = WatermarkTemplate.A3_PAPER.backgroundColor
+            fun sample(x: Int, y: Int): Int {
+                var hash = x * 374_761_393 + y * 668_265_263
+                hash = (hash xor (hash ushr 13)) * 1_274_126_177
+                return (hash xor (hash ushr 16)) and 255
+            }
+            fun channel(shift: Int, delta: Int) = (((base ushr shift) and 255) + delta).coerceIn(0, 255)
+            val pixels = IntArray(size * size) { i ->
+                val x = i % size
+                val y = i / size
+                val grain = sample(x, y) / 51 - 2
+                val pulp = sample(x / 3, y / 2) / 85 - 1
+                val fleck = if (sample(x + 43, y + 29) < 15) -4 else 0
+                val tone = grain + pulp + fleck
+                (0xFF shl 24) or (channel(16, tone) shl 16) or (channel(8, tone) shl 8) or channel(0, tone)
+            }
+            Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
+        }
     }
 
     private enum class Role { CLOCK, DATE, LOCATION, NOTE, DETAIL, BADGE, TITLE }
@@ -83,6 +108,14 @@ class WatermarkRenderer(context: Context) {
 
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { isSubpixelText = true; fontFeatureSettings = "tnum" }
     private val shape = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val paperPaint by lazy {
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            shader = BitmapShader(paperTile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).also {
+                // Canonical card coordinates are shared by the preview and the photo rasterizer.
+                it.setLocalMatrix(Matrix().apply { setScale(1.35f, 1.35f) })
+            }
+        }
+    }
     private val pinPath = Path()
     private val normalFont = watermarkFont(context)
     private val boldFont = Typeface.create(normalFont, Typeface.BOLD)
@@ -409,10 +442,10 @@ class WatermarkRenderer(context: Context) {
             shape.color = alpha(color, opacity)
             canvas.drawPath(path, shape)
         }
-        fun gradient(start: Int, end: Int, factor: Float, vertical: Boolean = false) {
+        fun gradient(start: Int, end: Int, factor: Float, vertical: Boolean = false, fillAlpha: Float = opacity) {
             shape.shader = LinearGradient(0f, 0f, if (vertical) 0f else m.width,
                 if (vertical) m.height else 0f, start, end, Shader.TileMode.CLAMP)
-            shape.color = alpha(WHITE, opacity * factor)
+            shape.color = alpha(WHITE, fillAlpha * factor)
             canvas.drawRoundRect(rect, m.radius, m.radius, shape)
             shape.shader = null
         }
@@ -426,6 +459,13 @@ class WatermarkRenderer(context: Context) {
                 when (t) {
                     WatermarkTemplate.A2_GRADIENT -> gradient(0xFF243C8F.toInt(), 0xFF127B68.toInt(), .99f)
                     WatermarkTemplate.B3_FADE -> gradient(0xFFC12962.toInt(), 0x0C28152A, .99f)
+                    WatermarkTemplate.A3_PAPER -> {
+                        paperPaint.alpha = alpha(WHITE, .72f + .28f * opacity) ushr 24
+                        canvas.drawRoundRect(rect, m.radius, m.radius, paperPaint)
+                    }
+                    WatermarkTemplate.A4_DOCUMENT ->
+                        gradient(0xFFF8FAFD.toInt(), 0xFFF2F5FA.toInt(), 1f, vertical = true,
+                            fillAlpha = .72f + .28f * opacity)
                     WatermarkTemplate.B1_DATE_TAB -> {
                         val top = layout.topBand.takeIf { it > b * .8f } ?: 0f
                         round(0f, top, m.width, m.height, t.backgroundColor, a = opacity * .99f)

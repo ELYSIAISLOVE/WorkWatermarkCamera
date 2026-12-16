@@ -1,5 +1,6 @@
 package com.watermark.camera.ui.camera
 
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -37,6 +38,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -46,6 +48,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.dp
 import com.watermark.camera.ui.design.tokens.WmTypography
+import com.watermark.camera.util.Haptics
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.cos
@@ -74,17 +77,26 @@ internal fun CameraZoomDial(
     val currentRatio by rememberUpdatedState(ratio)
     val dispatchZoom by rememberUpdatedState(onSelect)
     val dragSpan = with(LocalDensity.current) { 220.dp.toPx() }
+    val view by rememberUpdatedState(LocalView.current)
+    val zoomHaptics = remember(vertical, min, max) { ZoomHapticTicks() }
 
     fun beginDrag() {
         dragRatio = currentRatio.coerceIn(min, max)
+        zoomHaptics.beginDrag()
         dragging = true
         expanded = true
     }
 
     fun drag(delta: Float) {
         val direction = if (vertical) delta else -delta
-        dragRatio = zoomAfterDrag(dragRatio, min, max, direction / dragSpan)
-        dispatchZoom(dragRatio)
+        val previous = dragRatio
+        val next = zoomAfterDrag(previous, min, max, direction / dragSpan)
+        if (next == previous) return
+        dragRatio = next
+        if (zoomHaptics.shouldTick(previous, next, min, max, options, SystemClock.uptimeMillis())) {
+            Haptics.clockTick(view)
+        }
+        dispatchZoom(next)
     }
 
     val arcDragState = rememberDraggableState { drag(it) }
@@ -121,14 +133,19 @@ internal fun CameraZoomDial(
             .selectableGroup()
         val chip: @Composable (Float) -> Unit = { option ->
             val isActive = abs(option - ratio) <= 0.001f
-            val label = displayRatio(option)
+            val label = displayRatio(option, max)
             Box(
                 Modifier.size(48.dp).clip(CircleShape)
                     .background(if (isActive) DialSelected else Color.Transparent)
                     .selectable(
                         selected = isActive,
                         role = Role.RadioButton,
-                        onClick = { if (!dragging) dispatchZoom(option) },
+                        onClick = {
+                            if (!dragging) {
+                                Haptics.clockTick(view)
+                                dispatchZoom(option)
+                            }
+                        },
                     )
                     .semantics { contentDescription = "变焦 $label，长按拖动精细调节" },
                 contentAlignment = Alignment.Center,
@@ -168,7 +185,7 @@ internal fun CameraZoomDial(
                 } else {
                     Modifier.align(Alignment.TopCenter).padding(top = inset)
                 }
-                DialValue(displayRatio(effectiveRatio), valuePosition) { expanded = false }
+                DialValue(displayRatio(effectiveRatio, max), valuePosition) { expanded = false }
             }
         }
     }
@@ -213,15 +230,19 @@ private fun ZoomArcFace(
         val angleFor = { logZoom: Float -> zoomArcOffset(logZoom, current, range) }
         // Tick positions are absolute zoom values on a logarithmic scale; dragging
         // moves those values past a stationary pointer rather than moving an ornament.
-        for (i in 0..72) {
-            val angle = angleFor(ln(min) + range * i / 72f)
+        for (i in 0..ZOOM_DIAL_MINOR_TICKS) {
+            val angle = angleFor(ln(min) + range * i / ZOOM_DIAL_MINOR_TICKS)
             if (abs(angle) > 62f || abs(angle) < .9f) continue
-            val length = (if (i % 6 == 0) 12.dp else 6.dp).toPx()
+            val length = (if (i % ZOOM_DIAL_MAJOR_STEP == 0) 12.dp else 6.dp).toPx()
             drawLine(Color.White.copy(alpha = .47f), radial(angle, outer - length), radial(angle, outer), 1.dp.toPx())
         }
         for (stop in presets) {
             if (stop < min || stop > max) continue
             val angle = angleFor(ln(stop))
+            if (abs(angle) in 1f..62f) {
+                drawLine(Color.White.copy(alpha = .74f),
+                    radial(angle, outer - 14.dp.toPx()), radial(angle, outer), 1.5.dp.toPx())
+            }
             if (abs(angle) !in 12f..46f) continue
             val mark = radial(angle, outer - 25.dp.toPx())
             captionPaint.textSize = 10.dp.toPx()
@@ -229,7 +250,7 @@ private fun ZoomArcFace(
                 val canvas = it.nativeCanvas
                 val checkpoint = canvas.save()
                 canvas.rotate(labelAngle(), mark.x, mark.y)
-                canvas.drawText(displayRatio(stop), mark.x,
+                canvas.drawText(displayRatio(stop, max), mark.x,
                     mark.y - (captionPaint.ascent() + captionPaint.descent()) / 2, captionPaint)
                 canvas.restoreToCount(checkpoint)
             }
@@ -250,4 +271,4 @@ private fun DialValue(label: String, modifier: Modifier, onClose: () -> Unit) {
     }
 }
 
-private fun displayRatio(ratio: Float): String = formatZoom(ratio).replace('x', '×')
+private fun displayRatio(ratio: Float, max: Float): String = formatZoomForLens(ratio, max).replace('x', '×')

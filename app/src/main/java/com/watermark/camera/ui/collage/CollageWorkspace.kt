@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.watermark.camera.data.collage.CollageRect
 import com.watermark.camera.data.collage.SheetResult
 import com.watermark.camera.ui.design.WmTheme
+import com.watermark.camera.ui.design.components.drawPhotoSelectionMarker
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -128,7 +129,16 @@ internal fun CollageWorkspace(
                             if (shade > 0f) drawRect(accent.copy(alpha = shade), pos, area)
                             drawRect(accent.copy(alpha = alpha), pos, area, style = Stroke(stroke))
                         }
-                        result.slots.getOrNull(selected?.let(paths::indexOf) ?: -1)?.let { outline(it.photo, 2.dp.toPx(), .9f) }
+                        result.slots.getOrNull(selected?.let(paths::indexOf) ?: -1)?.let {
+                            outline(it.photo, 2.dp.toPx(), .9f)
+                            val r = minOf(10.dp.toPx(), (it.photo.right - it.photo.left) * size.width / 4f,
+                                (it.photo.bottom - it.photo.top) * size.height / 4f)
+                            if (r >= 2f) {
+                                val center = Offset(it.photo.right * size.width - r * 1.24f,
+                                    it.photo.top * size.height + r * 1.24f)
+                                drawPhotoSelectionMarker(center, r, checked = true)
+                            }
+                        }
                         if (target != source) result.slots.getOrNull(target)?.let { outline(it.slot, 3.dp.toPx(), 1f, .22f) }
                     }
                 }

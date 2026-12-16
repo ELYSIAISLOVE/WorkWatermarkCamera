@@ -5,6 +5,11 @@ import android.content.pm.ActivityInfo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavController
 import androidx.navigation.NavHostController
@@ -21,8 +26,11 @@ import com.watermark.camera.ui.navigation.Routes
 import com.watermark.camera.ui.onboarding.OnboardingScreen
 import com.watermark.camera.ui.settings.AboutScreen
 import com.watermark.camera.ui.settings.SettingsScreen
+import com.watermark.camera.ui.guide.GuideStep
+import com.watermark.camera.ui.guide.GuidedContent
 import com.watermark.camera.ui.viewer.PhotoViewerScreen
 import com.watermark.camera.util.UiPrefs
+import com.watermark.camera.util.FirstGuideState
 
 /**
  * 导航宿主（docs/16 §2.3）。
@@ -33,8 +41,30 @@ import com.watermark.camera.util.UiPrefs
 @Composable
 fun WatermarkApp(navController: NavHostController = rememberNavController()) {
     val context = LocalContext.current
-    val startDestination = remember {
-        if (UiPrefs.onboardingSeen(context)) Routes.CAMERA else Routes.ONBOARDING
+    val firstEntry = remember { UiPrefs.firstGuideState(context).entry }
+    val startDestination = if (firstEntry == FirstGuideState.Entry.PERMISSION_INTRO) Routes.ONBOARDING else Routes.CAMERA
+    var guideIndex by rememberSaveable {
+        mutableIntStateOf(if (firstEntry == FirstGuideState.Entry.GUIDE) 0 else -1)
+    }
+    var replayGuide by rememberSaveable { mutableStateOf(false) }
+    fun finishGuide() {
+        if (guideIndex < 0) return
+        guideIndex = -1
+        UiPrefs.dismissFirstGuide(context)
+        if (navController.currentDestination?.route == Routes.GALLERY) {
+            navController.popBackStack(Routes.CAMERA, inclusive = false)
+        }
+        if (replayGuide) navController.navigate(Routes.SETTINGS) { launchSingleTop = true }
+        replayGuide = false
+    }
+    fun advanceGuide(step: GuideStep) {
+        if (guideIndex != step.ordinal || navController.currentDestination?.route != step.route) return
+        val next = step.next()
+        if (next == null) finishGuide()
+        else {
+            guideIndex = next.ordinal
+            if (next.route != step.route) navController.navigate(next.route) { launchSingleTop = true }
+        }
     }
 
     val activity = context as? Activity
@@ -51,10 +81,11 @@ fun WatermarkApp(navController: NavHostController = rememberNavController()) {
 
     NavHost(navController = navController, startDestination = startDestination) {
 
-        composable(Routes.ONBOARDING) {
+        composable(Routes.ONBOARDING) { entry ->
             OnboardingScreen(
-                onDone = {
-                    UiPrefs.setOnboardingSeen(context, true)
+                onDone = done@{
+                    if (navController.currentBackStackEntry != entry) return@done
+                    if (UiPrefs.completePermissionOnboarding(context)) guideIndex = 0
                     navController.navigate(Routes.CAMERA) {
                         popUpTo(Routes.ONBOARDING) { inclusive = true }
                     }
@@ -63,32 +94,38 @@ fun WatermarkApp(navController: NavHostController = rememberNavController()) {
         }
 
         composable(Routes.CAMERA) {
-            CameraScreen(
-                onOpenGallery = { navController.navigate(Routes.GALLERY) { launchSingleTop = true } },
-                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                onOpenRecent = { uri -> navController.navigate(Routes.viewer(uri)) { launchSingleTop = true } },
-            )
+            val step = GuideStep.entries.getOrNull(guideIndex)?.takeIf { it.route == Routes.CAMERA }
+            GuidedContent(step, onNext = { step?.let(::advanceGuide) }, onSkip = ::finishGuide) {
+                CameraScreen(
+                    onOpenGallery = { navController.navigate(Routes.GALLERY) { launchSingleTop = true } },
+                    onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                    onOpenRecent = { uri -> navController.navigate(Routes.viewer(uri)) { launchSingleTop = true } },
+                )
+            }
         }
 
         composable(Routes.GALLERY) { entry ->
-            GalleryScreen(
-                consumeDeletedUri = { entry.savedStateHandle.remove<String>("deletedPhotoUri") },
-                onBack = {
-                    if (navController.currentBackStackEntry == entry &&
-                        !navController.popBackStack(Routes.CAMERA, inclusive = false)
-                    ) {
-                        navController.navigate(Routes.CAMERA) {
-                            popUpTo(Routes.GALLERY) { inclusive = true }
-                            launchSingleTop = true
+            val step = GuideStep.entries.getOrNull(guideIndex)?.takeIf { it.route == Routes.GALLERY }
+            GuidedContent(step, onNext = { step?.let(::advanceGuide) }, onSkip = ::finishGuide) {
+                GalleryScreen(
+                    consumeDeletedUri = { entry.savedStateHandle.remove<String>("deletedPhotoUri") },
+                    onBack = {
+                        if (navController.currentBackStackEntry == entry &&
+                            !navController.popBackStack(Routes.CAMERA, inclusive = false)
+                        ) {
+                            navController.navigate(Routes.CAMERA) {
+                                popUpTo(Routes.GALLERY) { inclusive = true }
+                                launchSingleTop = true
+                            }
                         }
-                    }
-                },
-                onOpenViewer = { uri, filter -> navController.navigate(Routes.viewer(uri, filter.name)) },
-                onSendToCollage = { uris ->
-                    CollageHandoff.put(uris)
-                    navController.navigate(Routes.COLLAGE)
-                },
-            )
+                    },
+                    onOpenViewer = { uri, filter -> navController.navigate(Routes.viewer(uri, filter.name)) },
+                    onSendToCollage = { uris ->
+                        CollageHandoff.put(uris)
+                        navController.navigate(Routes.COLLAGE)
+                    },
+                )
+            }
         }
 
         composable(
@@ -119,6 +156,13 @@ fun WatermarkApp(navController: NavHostController = rememberNavController()) {
             SettingsScreen(
                 onBack = { navController.popBackStack() },
                 onOpenAbout = { navController.navigate(Routes.ABOUT) },
+                onOpenGuide = {
+                    replayGuide = true
+                    guideIndex = 0
+                    if (!navController.popBackStack(Routes.CAMERA, inclusive = false)) {
+                        navController.navigate(Routes.CAMERA) { launchSingleTop = true }
+                    }
+                },
             )
         }
 

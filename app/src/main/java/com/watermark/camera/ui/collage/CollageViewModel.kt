@@ -8,6 +8,11 @@ import androidx.lifecycle.viewModelScope
 import com.watermark.camera.data.collage.CollageFrame
 import com.watermark.camera.data.collage.CollageHeading
 import com.watermark.camera.data.collage.CollageTemplate
+import com.watermark.camera.data.collage.PreviewBudget
+import com.watermark.camera.data.collage.SheetResult
+import com.watermark.camera.data.collage.bounded
+import com.watermark.camera.data.collage.collagePreviewBudget
+import com.watermark.camera.data.collage.samplePreviewResources
 import com.watermark.camera.data.collage.loadCollagePhoto
 import com.watermark.camera.data.collage.renderCollageSheet
 import com.watermark.camera.domain.usecase.CreateCollageUseCase
@@ -28,6 +33,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 @HiltViewModel
 class CollageViewModel @Inject constructor(
@@ -40,6 +49,7 @@ class CollageViewModel @Inject constructor(
     private val _events = MutableSharedFlow<CollageUiEvent>(extraBufferCapacity = 4)
     val events = _events.asSharedFlow()
     private var incoming = emptyList<String>()
+    private val renderGate = Mutex()
 
     fun setPhotos(values: List<String>) {
         if (_uiState.value.resumePrompt) incoming = values else add(values)
@@ -89,8 +99,8 @@ class CollageViewModel @Inject constructor(
     }
 
     /** Providers without persistent read grants are copied into private draft storage, never cache. */
-    private fun durableSource(uri: Uri): String {
-        require(uri.scheme == "content")
+    private suspend fun durableSource(uri: Uri): String {
+        require(uri.scheme == "content" && uri.toString().length <= 4096)
         if (runCatching {
             context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }.isSuccess) return uri.toString()
@@ -102,9 +112,21 @@ class CollageViewModel @Inject constructor(
                 file.outputStream().buffered().use { output ->
                     val buffer = ByteArray(16 * 1024)
                     var total = 0L
+                    var emptyReads = 0
+                    var nextSpaceCheck = 0L
                     while (true) {
+                        currentCoroutineContext().ensureActive()
                         val read = input.read(buffer)
                         if (read < 0) break
+                        if (read == 0) {
+                            check(++emptyReads <= 8)
+                            continue
+                        }
+                        emptyReads = 0
+                        if (total >= nextSpaceCheck) {
+                            check(directory.usableSpace > 40L * 1024 * 1024)
+                            nextSpaceCheck = total + 1024L * 1024
+                        }
                         total += read
                         check(total <= 32L * 1024 * 1024)
                         output.write(buffer, 0, read)
@@ -173,9 +195,9 @@ class CollageViewModel @Inject constructor(
         val date = it.heading.date.ifBlank { SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date()) }
         it.copy(frame = frame, heading = it.heading.copy(date = date))
     }
-    fun setHeading(heading: CollageHeading) = edit { it.copy(heading = heading) }
-    fun setSpacing(value: Float) = edit { it.copy(spacingDp = value.coerceIn(0f, 24f)) }
-    fun setCorner(value: Float) = edit { it.copy(cornerDp = value.coerceIn(0f, 24f)) }
+    fun setHeading(heading: CollageHeading) = edit { it.copy(heading = heading.bounded()) }
+    fun setSpacing(value: Float) = edit { it.copy(spacingDp = (value.takeIf(Float::isFinite) ?: it.spacingDp).coerceIn(0f, 24f)) }
+    fun setCorner(value: Float) = edit { it.copy(cornerDp = (value.takeIf(Float::isFinite) ?: it.cornerDp).coerceIn(0f, 24f)) }
 
     private fun edit(change: (CollageUiState) -> CollageUiState) {
         if (_uiState.value.isGenerating) return
@@ -212,8 +234,21 @@ class CollageViewModel @Inject constructor(
             spacingDp = snapshot.spacing, cornerDp = snapshot.corner, resumePrompt = true, selectedPath = snapshot.selectedPath,
         )
     }
-    internal suspend fun preview(state: CollageUiState) = withContext(Dispatchers.IO) {
-        renderCollageSheet(context, state.photoPaths, state.template, state.frame, state.heading, state.turns, true, state.spacingDp, state.cornerDp)
+    internal suspend fun preview(state: CollageUiState, widthPx: Int): SheetResult = withContext(Dispatchers.IO) {
+        renderGate.withLock {
+            suspend fun render(budget: PreviewBudget) = renderCollageSheet(context, state.photoPaths,
+                state.template, state.frame, state.heading, state.turns, true, state.spacingDp, state.cornerDp, budget)
+            try {
+                render(collagePreviewBudget(widthPx, samplePreviewResources(context)))
+            } catch (_: OutOfMemoryError) {
+                currentCoroutineContext().ensureActive()
+                try {
+                    render(PreviewBudget.Recovery)
+                } catch (_: OutOfMemoryError) {
+                    throw IllegalStateException("可用内存不足，暂时无法预览；草稿仍保留")
+                }
+            }
+        }
     }
     internal suspend fun thumbnail(path: String, turns: Int) = withContext(Dispatchers.IO) {
         runCatching { loadCollagePhoto(context, path, turns, 150) }.getOrNull()
@@ -225,9 +260,9 @@ class CollageViewModel @Inject constructor(
         _uiState.value = state.copy(isGenerating = true, progressLabel = "正在保存拼图")
         viewModelScope.launch {
             try {
-                val result = export(CreateCollageUseCase.Params(photoPaths = state.photoPaths, template = state.template,
+                val result = renderGate.withLock { export(CreateCollageUseCase.Params(photoPaths = state.photoPaths, template = state.template,
                     frame = state.frame, heading = state.heading, turns = state.turns,
-                    spacing = state.spacingDp, corner = state.cornerDp))
+                    spacing = state.spacingDp, corner = state.cornerDp)) }
                 if (result.isSuccess) {
                     withContext(NonCancellable + Dispatchers.IO) {
                         if (prefs.edit().remove("v1").commit()) state.photoPaths.forEach(::deleteOwnedCopy)
@@ -237,6 +272,9 @@ class CollageViewModel @Inject constructor(
                     _events.emit(CollageUiEvent.Saved(uri))
                 } else _uiState.update { it.copy(isGenerating = false, error = result.exceptionOrNull()?.message ?: "保存失败") }
             } catch (e: CancellationException) { throw e }
+            catch (_: OutOfMemoryError) {
+                _uiState.update { it.copy(isGenerating = false, error = "可用内存不足，拼图草稿已保留") }
+            }
             catch (e: Exception) { _uiState.update { it.copy(isGenerating = false, error = e.message ?: "保存失败") } }
         }
     }

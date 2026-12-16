@@ -52,7 +52,8 @@ class CollageRendererAndroidTest {
                 assertEquals(setOf(1), result.missing)
                 assertEquals(2, result.slots.size)
                 assertFalse(result.slots.any { it.slot.contains(.5f, .04f) })
-                assertEquals(0xFF183831.toInt(), result.bitmap.getPixel(result.bitmap.width / 2, 8))
+                val headerInk = result.bitmap.getPixel(result.bitmap.width / 2, 8)
+                assertTrue(Color.green(headerInk) > Color.red(headerInk) && Color.green(headerInk) < 104)
             } finally { result.bitmap.recycle() }
             val exported = runCatching { renderCollageSheet(context, listOf(photo.path, unavailable), CollageTemplate.Grid2,
                 CollageFrame.FORMAL, heading, emptyMap(), false) }
@@ -114,6 +115,22 @@ class CollageRendererAndroidTest {
                     CollageHeading(), emptyMap(), false)
             }.isFailure)
         } finally { portrait.delete(); panoramic.delete() }
+    }
+
+    @Test fun materialCardsAreDistinctAndStable() {
+        val signatures = mutableSetOf<Int>()
+        for (frame in CollageFrame.entries) {
+            val a = Bitmap.createBitmap(288, 154, Bitmap.Config.ARGB_8888)
+            val b = Bitmap.createBitmap(288, 154, Bitmap.Config.ARGB_8888)
+            try {
+                drawCollageFrameThumbnail(Canvas(a), 288f, 154f, frame)
+                drawCollageFrameThumbnail(Canvas(b), 288f, 154f, frame)
+                assertTrue(a.sameAs(b))
+                val pixels = IntArray(288 * 154)
+                a.getPixels(pixels, 0, 288, 0, 0, 288, 154)
+                assertTrue(frame.name, signatures.add(pixels.contentHashCode()))
+            } finally { a.recycle(); b.recycle() }
+        }
     }
 
     private fun markedPhoto(directory: File, width: Int, height: Int): File {

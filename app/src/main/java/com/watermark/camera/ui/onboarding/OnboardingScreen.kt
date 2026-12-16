@@ -118,6 +118,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
         )
         WmTextButton(
             text = "稍后再说",
+            enabled = !requesting,
             onClick = onDone,
             modifier = Modifier.fillMaxWidth(),
         )

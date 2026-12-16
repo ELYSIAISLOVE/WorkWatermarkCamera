@@ -1,0 +1,7 @@
+# Collage controls and stationery materials
+
+- The lower toolbar only has Add, Style, and Save. Long press and release a photo to expose Replace, Rotate 90°, and Remove in a top action row. Hold and drag to reorder in the preview. Removing a slot does not remove the original photo. Missing slots can be selected for replacement, but cannot be rotated or exported.
+- Gallery selection mode: an available photo has a hollow white ring over a dim disc; selected photos use a white tick on a blue disc. The collage's active photo uses the same checked mark; no mark is burned into the output.
+- Each photo layout has its own line icon and visible title. The radio selection tick does not replace the layout icon. All six frames have labeled thumbnails from the same native draw path as export (with sample tiles rather than user photos).
+- The spiral style uses layered page edges and shaded metal loops in paper holes; checklist has warm restrained fibers; the blue document uses smooth cool-white paper; the older daily and formal backgrounds are gently shaded. No material overlays photos. A3 and A4 use subtle material only on the background of their existing watermarks. The remaining watermark styles do not change.
+- The shooting screen uses the shared setting gear with a clear hollow hub and draws a caption. Text rotation uses the existing medium duration (220 ms before system scaling); disabling animations still snaps without delay.
