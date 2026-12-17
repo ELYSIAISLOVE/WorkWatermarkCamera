@@ -1,7 +1,8 @@
 package com.watermark.camera.ui.camera
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -18,6 +19,7 @@ import com.watermark.camera.ui.design.components.WmPrimaryButton
 import com.watermark.camera.ui.design.components.WmSectionHeader
 import com.watermark.camera.ui.design.tokens.WmTypography
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CameraPlaceSheet(
     systemLocation: String,
@@ -32,7 +34,7 @@ internal fun CameraPlaceSheet(
     WmBottomSheet(onDismiss = onDismiss, title = "水印地点", subtitle = "可以离线填写店名；只改水印文字，不改实测坐标。") {
         WmSectionHeader(title = "系统定位")
         Text(systemLocation, style = WmTypography.bodyMedium, color = WmTheme.colors.onSurfaceVariant)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = onRefresh) { Text("刷新或授权") }
             if (manualPlace != null) {
                 TextButton(onClick = onUseSystem) { Text("恢复系统地址") }
@@ -42,7 +44,7 @@ internal fun CameraPlaceSheet(
         OutlinedTextField(
             value = label,
             onValueChange = { label = it.take(48) },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().cameraImeVisibleField(),
             label = { Text("手动填写") },
             singleLine = true,
         )

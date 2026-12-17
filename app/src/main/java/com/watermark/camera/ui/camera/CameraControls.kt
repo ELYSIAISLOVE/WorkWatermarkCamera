@@ -11,6 +11,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -29,6 +30,10 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -71,15 +76,28 @@ fun CameraTopControls(
     onToggleFlash: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    projectName: String? = null,
+    onOpenProjects: (() -> Unit)? = null,
 ) {
-    Box(modifier, contentAlignment = Alignment.Center) {
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        val compact = (if (vertical) maxHeight else maxWidth) < 176.dp
+        if (onOpenProjects != null) {
+            val projectLabel = projectName ?: "项目"
+            CameraAction(R.drawable.ic_ui_project, projectLabel,
+                if (projectName == null) "选择工作项目" else "当前项目：$projectName，点按切换",
+                onOpenProjects, Modifier.align(Alignment.Center).widthIn(max = when {
+                    compact -> 48.dp
+                    vertical -> 68.dp
+                    else -> 108.dp
+                }), compact)
+        }
         if (hasFlash) {
             CameraAction(
                 R.drawable.ic_camera_flash, flashLabel(flashMode), "闪光灯，点按切换",
                 onToggleFlash, Modifier.align(when {
                     !vertical -> Alignment.CenterStart
                     else -> Alignment.BottomCenter
-                }),
+                }), compact,
             )
         }
         CameraAction(
@@ -87,7 +105,7 @@ fun CameraTopControls(
             Modifier.align(when {
                 !vertical -> Alignment.CenterEnd
                 else -> Alignment.TopCenter
-            }),
+            }), compact,
         )
     }
 }
@@ -95,9 +113,11 @@ fun CameraTopControls(
 @Composable
 private fun CameraAction(
     icon: Int, label: String?, description: String, onClick: () -> Unit, modifier: Modifier,
+    compact: Boolean = false,
 ) {
+    val target = if (compact) 48.dp else 56.dp
     Column(
-        modifier = modifier.sizeIn(minWidth = 56.dp, minHeight = 56.dp)
+        modifier = modifier.sizeIn(minWidth = target, minHeight = target)
             .clip(RoundedCornerShape(WmRadius.medium))
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
@@ -105,9 +125,9 @@ private fun CameraAction(
         verticalArrangement = Arrangement.Center,
     ) {
         Icon(painterResource(icon), null, Modifier.size(26.dp), tint = WmTheme.colors.onSurface)
-        if (label != null) {
+        if (label != null && !compact) {
             Text(label, style = WmTypography.labelSmall, color = WmTheme.colors.onSurface,
-                modifier = Modifier.cameraLabelTurn(), maxLines = 1)
+                modifier = Modifier.cameraLabelTurn(), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -186,12 +206,22 @@ fun CaptureRow(
     onCapture: () -> Unit,
     onWatermark: () -> Unit,
     modifier: Modifier = Modifier,
+    onGalleryBounds: ((Rect) -> Unit)? = null,
+    onGalleryImage: ((String, ImageBitmap?) -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    val recentPath by produceState<String?>(null, recentUri, context) {
-        value = recentUri?.let { withContext(Dispatchers.IO) { PhotoLocator.resolve(context, it) } }
+    val resolved by produceState<Pair<String, String?>?>(null, recentUri, context) {
+        value = recentUri?.let { uri -> uri to withContext(Dispatchers.IO) { PhotoLocator.resolve(context, uri) } }
     }
-    val thumb = rememberPhotoThumbnail(path = recentPath, width = WmSize.thumb, height = WmSize.thumb)
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val thumbnailSize = if (onGalleryImage != null) with(density) { 256.toDp() } else WmSize.thumb
+    val recentPath = resolved?.takeIf { it.first == recentUri }?.second
+    val thumb = rememberPhotoThumbnail(path = recentPath, width = thumbnailSize, height = thumbnailSize)
+    val thumbnail = remember(thumb) { thumb?.asImageBitmap() }
+    val galleryImageListener by androidx.compose.runtime.rememberUpdatedState(onGalleryImage)
+    androidx.compose.runtime.LaunchedEffect(recentUri, thumbnail) {
+        recentUri?.let { galleryImageListener?.invoke(it, thumbnail) }
+    }
     val captureGuide = Modifier.guideTarget(GuideStep.CAPTURE)
     val albumGuide = Modifier.guideTarget(GuideStep.GALLERY)
     val watermarkGuide = Modifier.guideTarget(GuideStep.WATERMARK)
@@ -199,9 +229,11 @@ fun CaptureRow(
         modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
-        // Leave 56dp at either end for the other actions on short landscape windows.
-        val shutterTouch = if (vertical) landscapeShutterTouch(maxHeight.value, WmSize.shutterTouch.value).dp
-            else WmSize.shutterTouch
+        // Protect all three hit targets in either direction, including narrow split-screen.
+        val span = if (vertical) maxHeight else maxWidth
+        val compact = span < 176.dp
+        val actionTarget = if (compact) 48.dp else 56.dp
+        val shutterTouch = captureShutterTouch(span.value, WmSize.shutterTouch.value, actionTarget.value).dp
         ShutterButton(
             enabled = canCapture,
             onClick = onCapture,
@@ -216,6 +248,9 @@ fun CaptureRow(
                 })
                 .size(WmSize.touchTarget)
                 .then(albumGuide)
+                .then(if (onGalleryBounds == null) Modifier else Modifier.onGloballyPositioned {
+                    onGalleryBounds(it.boundsInRoot())
+                })
                 .clip(RoundedCornerShape(WmRadius.medium))
                 .border(1.dp, WmTheme.colors.outline, RoundedCornerShape(WmRadius.medium))
                 .background(WmTheme.colors.surfaceVariant)
@@ -228,9 +263,9 @@ fun CaptureRow(
                 .semantics { contentDescription = "打开相册" },
             contentAlignment = Alignment.Center,
         ) {
-            if (thumb != null) {
+            if (thumbnail != null) {
                 Image(
-                    bitmap = thumb.asImageBitmap(),
+                    bitmap = thumbnail,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.size(WmSize.thumb),
@@ -249,7 +284,8 @@ fun CaptureRow(
             Modifier.align(when {
                 !vertical -> Alignment.CenterEnd
                 else -> Alignment.TopCenter
-            }).sizeIn(minWidth = 56.dp, minHeight = 56.dp).then(watermarkGuide),
+            }).then(watermarkGuide),
+            compact = compact,
         )
     }
 }

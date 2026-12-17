@@ -17,3 +17,9 @@ internal fun viewerSwipeDirection(
         else -> null
     }
 }
+
+/** Switching to the next photo pushes the old one left, and vice versa. */
+internal fun viewerPageOffset(width: Float, step: Int, progress: Float, incoming: Boolean): Float {
+    val fraction = progress.coerceIn(0f, 1f)
+    return width * step * (if (incoming) 1f - fraction else -fraction)
+}

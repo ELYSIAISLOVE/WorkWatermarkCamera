@@ -41,7 +41,7 @@ object AppModule {
             AppDatabase::class.java,
             "watermark_camera.db"
         )
-            .fallbackToDestructiveMigration()
+            .addMigrations(AppDatabase.MIGRATION_1_2)
             .build()
     }
 

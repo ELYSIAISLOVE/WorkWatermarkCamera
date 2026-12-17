@@ -120,14 +120,20 @@ fun rememberPhotoThumbnail(
     return bitmap
 }
 
-/** 查看器用的原图（仍按屏幕尺寸降采样，避免 8K 原图 OOM）。 */
+/** 查看器大图：区分解码中和解码失败，避免失败时保留上一张。 */
+internal data class PhotoFullDecode(val bitmap: Bitmap? = null, val finished: Boolean = false)
+
 @Composable
-fun rememberPhotoFull(path: String?, width: Dp, height: Dp): Bitmap? {
+internal fun rememberPhotoFull(path: String?, width: Dp, height: Dp): PhotoFullDecode {
     val density = LocalDensity.current
     val widthPx = remember(width, density) { with(density) { width.roundToPx() } }
     val heightPx = remember(height, density) { with(density) { height.roundToPx() } }
-    val state = produceState<Bitmap?>(initialValue = null, path, widthPx, heightPx) {
-        value = PhotoBitmaps.load(path, widthPx, heightPx)
+    val cached = remember(path, widthPx, heightPx) {
+        path?.let { PhotoBitmaps.cached("$it@${widthPx}x$heightPx") }
     }
-    return state.value
+    return androidx.compose.runtime.key(path, widthPx, heightPx) {
+        produceState(PhotoFullDecode(cached, cached != null || path == null)) {
+            if (!value.finished) value = PhotoFullDecode(PhotoBitmaps.load(path, widthPx, heightPx), true)
+        }.value
+    }
 }

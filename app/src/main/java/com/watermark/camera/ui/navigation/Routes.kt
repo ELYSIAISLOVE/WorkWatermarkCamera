@@ -18,8 +18,18 @@ object Routes {
 
     const val ARG_URI = "uri"
     const val ARG_FILTER = "filter"
-    const val VIEWER = "viewer/{$ARG_URI}?$ARG_FILTER={$ARG_FILTER}"
+    const val ARG_PROJECT = "project"
+    const val VIEWER = "viewer/{$ARG_URI}?$ARG_FILTER={$ARG_FILTER}&$ARG_PROJECT={$ARG_PROJECT}"
 
-    fun viewer(uri: String, filter: String? = null): String =
-        "viewer/${Uri.encode(uri)}" + (filter?.let { "?$ARG_FILTER=${Uri.encode(it)}" } ?: "")
+    const val MARKUP = "markup/{$ARG_URI}"
+
+    fun markup(uri: String): String = "markup/${Uri.encode(uri)}"
+
+    fun viewer(uri: String, filter: String? = null, projectId: String? = null): String {
+        val args = listOfNotNull(
+            filter?.let { "$ARG_FILTER=${Uri.encode(it)}" },
+            projectId?.let { "$ARG_PROJECT=${Uri.encode(it)}" },
+        )
+        return "viewer/${Uri.encode(uri)}" + if (args.isEmpty()) "" else args.joinToString("&", prefix = "?")
+    }
 }

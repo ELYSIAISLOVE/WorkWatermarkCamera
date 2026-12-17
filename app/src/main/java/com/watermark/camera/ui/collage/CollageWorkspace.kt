@@ -29,7 +29,6 @@ import com.watermark.camera.data.collage.CollageRect
 import com.watermark.camera.data.collage.SheetResult
 import com.watermark.camera.ui.design.WmTheme
 import com.watermark.camera.ui.design.components.drawPhotoSelectionMarker
-import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 /** The displayed raster and touch geometry come from the same sheet renderer. */
@@ -71,15 +70,17 @@ internal fun CollageWorkspace(
             return result.slots.indexOfFirst { (if (imageOnly) it.photo else it.slot).contains(sx, sy) }
         }
         val edge = minOf(with(density) { 54.dp.toPx() }, viewportHeight / 4f)
-        LaunchedEffect(source, viewportHeight) {
-            if (source >= 0 && edge > 0) while (source >= 0) {
-                val speed = when {
-                    finger.y < edge -> -(1f - (finger.y / edge).coerceIn(0f, 1f)) * 16f
-                    finger.y > viewportHeight - edge -> ((finger.y - viewportHeight + edge) / edge).coerceIn(0f, 1f) * 16f
-                    else -> 0f
+        val maxSpeed = with(density) { 460.dp.toPx() }
+        LaunchedEffect(source, viewportHeight, edge, maxSpeed) {
+            if (source >= 0 && edge > 0) {
+                var frame = withFrameNanos { it }
+                while (source >= 0) {
+                    val now = withFrameNanos { it }
+                    val elapsed = ((now - frame) / 1_000_000_000f).coerceIn(0f, .04f)
+                    frame = now
+                    val distance = collageDragEdgeFactor(finger.y, viewportHeight, edge) * maxSpeed * elapsed
+                    if (distance != 0f) scroll.scrollBy(distance)
                 }
-                if (speed != 0f) scroll.scrollBy(speed)
-                delay(16)
             }
         }
         val gestures = if (!enabled) Modifier else Modifier
@@ -152,7 +153,11 @@ internal fun CollageWorkspace(
                 val scale = 84.dp.toPx() / maxOf(srcW, srcH)
                 val w = (srcW * scale).roundToInt().coerceAtLeast(1)
                 val h = (srcH * scale).roundToInt().coerceAtLeast(1)
-                val dst = IntOffset((finger.x - w / 2f).roundToInt(), (finger.y - h - 12.dp.toPx()).roundToInt())
+                val gap = 12.dp.toPx()
+                val dst = IntOffset(
+                    (finger.x - w / 2f).roundToInt().coerceIn(0, (size.width.roundToInt() - w).coerceAtLeast(0)),
+                    collageDragGhostTop(finger.y, h.toFloat(), size.height, gap).roundToInt(),
+                )
                 drawImage(image, IntOffset(srcX, srcY), IntSize(srcW, srcH), dst, IntSize(w, h), alpha = .92f)
                 drawRect(accent, Offset(dst.x.toFloat(), dst.y.toFloat()), Size(w.toFloat(), h.toFloat()), style = Stroke(2.dp.toPx()))
             }

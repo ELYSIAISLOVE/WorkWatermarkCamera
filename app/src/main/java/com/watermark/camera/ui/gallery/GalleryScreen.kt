@@ -11,6 +11,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -28,9 +31,23 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import com.watermark.camera.ui.design.components.WmBottomSheet
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material3.AlertDialog
+import kotlinx.coroutines.CancellationException
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -64,6 +81,7 @@ import com.watermark.camera.ui.design.components.WmActionButton
 import com.watermark.camera.ui.design.components.drawPhotoSelectionMarker
 import com.watermark.camera.ui.design.components.WmEmptyState
 import com.watermark.camera.ui.design.components.WmTopBar
+import com.watermark.camera.ui.design.components.WmIconButton
 import com.watermark.camera.ui.design.tokens.WmSize
 import com.watermark.camera.ui.design.tokens.WmSpace
 import com.watermark.camera.ui.design.tokens.WmTypography
@@ -75,14 +93,13 @@ import kotlinx.coroutines.launch
 /**
  * P-02 相册页（docs/16 §4）。
  *
- * 网格按列数自适应；长按进入选择态，选择态底部只给「删除 / 取消」两个动作，
- * 拼图入口放顶栏，避免底部动作超过两项。
+ * 网格按列数适配；长按进入选择态，拼图入口保留在顶栏。
  */
 @Composable
 fun GalleryScreen(
     consumeDeletedUri: () -> String?,
     onBack: () -> Unit,
-    onOpenViewer: (String, GalleryDateFilter) -> Unit,
+    onOpenViewer: (String, GalleryDateFilter, String?) -> Unit,
     onSendToCollage: (List<String>) -> Unit,
     viewModel: GalleryViewModel = hiltViewModel(),
 ) {
@@ -90,9 +107,38 @@ fun GalleryScreen(
     val feedback = rememberFeedbackState()
     val viewerCallback by rememberUpdatedState(onOpenViewer)
     val dateFilter by rememberUpdatedState(state.dateFilter)
+    val projectId by rememberUpdatedState(state.projectId)
+    val projects by viewModel.workProjects.collectAsState()
+    var projectSheet by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var shareOptions by rememberSaveable { mutableStateOf(false) }
+    var sharing by androidx.compose.runtime.remember { mutableStateOf(false) }
+    fun startShare(privateCopies: Boolean) {
+        val targets = state.items.filter { it.uri in state.selectedUris }
+        if (sharing || targets.isEmpty() || targets.size > MAX_BATCH_SHARE) return
+        shareOptions = false
+        sharing = true
+        scope.launch {
+            try {
+                shareGallerySelection(context, targets, privateCopies)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                feedback.error("无法准备全部选中照片，未发送任何文件")
+            } finally {
+                sharing = false
+            }
+        }
+    }
     val confirmed = state.selectedUris
     val deletion = androidx.compose.runtime.key(confirmed) { rememberDeleteRequest() }
     val gridState = rememberLazyGridState()
+    val density = LocalDensity.current
+    var selectionHeightPx by remember { mutableIntStateOf(0) }
+    val selectionHeight = if (state.selectionMode && selectionHeightPx > 0) {
+        with(density) { selectionHeightPx.toDp() }
+    } else if (state.selectionMode) 88.dp else 0.dp
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         consumeDeletedUri()?.let(viewModel::onViewerDeleted)
         viewModel.refresh()
@@ -103,7 +149,7 @@ fun GalleryScreen(
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
             when (event) {
-                is GalleryUiEvent.OpenViewer -> viewerCallback(event.uri, dateFilter)
+                is GalleryUiEvent.OpenViewer -> viewerCallback(event.uri, dateFilter, projectId)
                 is GalleryUiEvent.SendToCollage -> onSendToCollage(event.uris)
                 is GalleryUiEvent.Message ->
                     if (event.isError) feedback.error(event.text) else feedback.show(event.text)
@@ -111,7 +157,7 @@ fun GalleryScreen(
         }
     }
 
-    LaunchedEffect(state.dateFilter) { gridState.scrollToItem(0) }
+    LaunchedEffect(state.dateFilter, state.projectId) { gridState.scrollToItem(0) }
 
     LaunchedEffect(gridState, state.hasMore, state.isLoading) {
         snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
@@ -122,7 +168,7 @@ fun GalleryScreen(
             }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().background(WmTheme.colors.bg)) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -131,7 +177,11 @@ fun GalleryScreen(
             WmTopBar(
                 title = if (state.selectionMode) "已选 ${state.selectedCount} 张" else "相册",
                 onBack = if (state.selectionMode) viewModel::clearSelection else onBack,
-                subtitle = if (state.selectionMode) null else "共 ${state.totalCount} 张",
+                subtitle = when {
+                    state.selectionMode -> null
+                    state.isLoading -> "正在读取照片…"
+                    else -> "共 ${state.totalCount} 张"
+                },
                 actions = {
                     WmActionButton("拼图", R.drawable.ic_ui_collage, viewModel::sendSelectionToCollage,
                         enabled = !state.selectionMode || state.selectedCount >= 2,
@@ -141,11 +191,20 @@ fun GalleryScreen(
             )
 
             Column(Modifier.fillMaxWidth().padding(horizontal = WmSpace.x4, vertical = WmSpace.x2)) {
-                    WmSegmented(
-                        options = GalleryDateFilter.entries.map { it.label },
-                        selectedIndex = state.dateFilter.ordinal,
-                        onSelect = { index -> GalleryDateFilter.entries.getOrNull(index)?.let(viewModel::setDateFilter) },
-                    )
+                WmSegmented(
+                    options = GalleryDateFilter.entries.map { it.label },
+                    selectedIndex = state.dateFilter.ordinal,
+                    onSelect = { index -> GalleryDateFilter.entries.getOrNull(index)?.let(viewModel::setDateFilter) },
+                    enabled = !state.selectionMode,
+                )
+                // Keep height stable when a long-press initiates range selection so tiles do not
+                // jump beneath the active pointer. The project action stays visible but disabled.
+                if (projects.isNotEmpty()) {
+                    TextButton(onClick = { projectSheet = true }, enabled = !state.selectionMode) {
+                        val name = projects.firstOrNull { it.id == state.projectId }?.let { it.name + if (it.removed) "（已删除）" else "" }
+                        Text(if (name == null) "筛选项目" else "项目：$name", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
             }
 
             when {
@@ -159,11 +218,12 @@ fun GalleryScreen(
                     Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
                         WmEmptyState(
                             icon = painterResource(R.drawable.ic_ui_photo),
-                            title = if (state.dateFilter == GalleryDateFilter.ALL) "还没有照片" else "这个日期范围没有照片",
+                            title = if (state.projectId != null) "该项目在所选日期没有照片" else if (state.dateFilter == GalleryDateFilter.ALL) "还没有照片" else "这个日期范围没有照片",
                             message = if (state.dateFilter == GalleryDateFilter.ALL) "拍摄后的照片会按时间顺序出现在这里。" else "您可以切回全部照片。",
-                            actionLabel = if (state.dateFilter == GalleryDateFilter.ALL) "返回拍摄" else "查看全部",
+                            actionLabel = if (state.projectId != null) "清除项目筛选" else if (state.dateFilter == GalleryDateFilter.ALL) "返回拍摄" else "查看全部",
                             onAction = {
-                                if (state.dateFilter == GalleryDateFilter.ALL) onBack()
+                                if (state.projectId != null) viewModel.setProjectFilter(null)
+                                else if (state.dateFilter == GalleryDateFilter.ALL) onBack()
                                 else viewModel.setDateFilter(GalleryDateFilter.ALL)
                             },
                         )
@@ -176,7 +236,7 @@ fun GalleryScreen(
                         state = gridState,
                         modifier = Modifier.fillMaxSize().dragSelectPhotos(gridState, viewModel),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                            bottom = if (state.selectionMode) 92.dp else 0.dp,
+                            bottom = selectionHeight,
                         ),
                         horizontalArrangement = Arrangement.spacedBy(WmSize.galleryGap),
                         verticalArrangement = Arrangement.spacedBy(WmSize.galleryGap),
@@ -219,8 +279,11 @@ fun GalleryScreen(
                 allSelected = state.allSelected,
                 onSelectAll = viewModel::selectAll,
                 onDelete = { deletion.start(state.selectedCount) },
+                onShare = { shareOptions = true },
+                sharing = sharing,
                 onCancel = viewModel::clearSelection,
-                modifier = Modifier.align(Alignment.BottomCenter),
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                    .onSizeChanged { selectionHeightPx = it.height },
             )
         }
 
@@ -231,7 +294,7 @@ fun GalleryScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .systemBarsPadding()
-                    .padding(bottom = if (state.selectionMode) 88.dp else WmSpace.x4),
+                    .padding(bottom = if (state.selectionMode) selectionHeight else WmSpace.x4),
             )
         } else {
             FeedbackHost(
@@ -239,8 +302,34 @@ fun GalleryScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .systemBarsPadding()
-                    .padding(bottom = if (state.selectionMode) 88.dp else WmSpace.x4),
+                    .padding(bottom = if (state.selectionMode) selectionHeight else WmSpace.x4),
             )
+        }
+    }
+    if (shareOptions && state.selectedCount > 0) {
+        AlertDialog(
+            onDismissRequest = { shareOptions = false },
+            title = { Text("分享 ${state.selectedCount} 张照片") },
+            text = { Text("隐私副本移除文件里的定位和校验信息，照片上已印出来的地址仍可见。") },
+            confirmButton = { TextButton(onClick = { startShare(true) }) { Text("分享隐私副本") } },
+            dismissButton = { TextButton(onClick = { startShare(false) }) { Text("分享原照片") } },
+        )
+    }
+    if (projectSheet) {
+        WmBottomSheet(onDismiss = { projectSheet = false }, title = "筛选项目", subtitle = "日期筛选继续生效。") {
+            TextButton(onClick = { viewModel.setProjectFilter(null); projectSheet = false }) {
+                Text(if (state.projectId == null) "✓ 全部项目" else "全部项目")
+            }
+            val visibleProjects = androidx.compose.runtime.remember(projects) { projects.sortedBy { it.removed } }
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = 300.dp)) {
+                items(visibleProjects.size, key = { visibleProjects[it].id }) { index ->
+                    val item = visibleProjects[index]
+                    TextButton(onClick = { viewModel.setProjectFilter(item.id); projectSheet = false }) {
+                        Text((if (state.projectId == item.id) "✓ " else "") + item.name +
+                            if (item.removed) "（已删除）" else "")
+                    }
+                }
+            }
         }
     }
 }
@@ -298,6 +387,8 @@ private fun SelectionBar(
     allSelected: Boolean,
     onSelectAll: () -> Unit,
     onDelete: () -> Unit,
+    onShare: () -> Unit,
+    sharing: Boolean,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -306,19 +397,34 @@ private fun SelectionBar(
         modifier = modifier
             .fillMaxWidth()
             .background(colors.surfaceRaised)
-            .systemBarsPadding()
             .padding(horizontal = WmSpace.x4, vertical = WmSpace.x2),
     ) {
         Text(
-            text = "已选 $count 张",
+            text = when { sharing -> "正在准备分享"; count > MAX_BATCH_SHARE -> "每次最多分享 $MAX_BATCH_SHARE 张"; else -> "已选 $count 张" },
             style = WmTypography.labelMedium,
             color = colors.onSurfaceVariant,
         )
         Spacer(Modifier.height(WmSpace.x2))
-        Row(horizontalArrangement = Arrangement.spacedBy(WmSpace.x2)) {
-            WmActionButton(if (allSelected) "取消全选" else "全选", R.drawable.ic_ui_select_all, onSelectAll)
-            WmActionButton("删除", R.drawable.ic_ui_delete, onDelete, enabled = count > 0)
-            WmActionButton("取消", R.drawable.ic_ui_close, onCancel)
+        val selectLabel = if (allSelected) "取消全选" else "全选"
+        val canShare = !sharing && count in 1..MAX_BATCH_SHARE
+        val canDelete = count > 0 && !sharing
+        val density = LocalDensity.current
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (maxWidth < 338.dp || density.fontScale > 1.2f) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    WmIconButton(painterResource(R.drawable.ic_ui_select_all), selectLabel, onSelectAll)
+                    WmIconButton(painterResource(R.drawable.ic_ui_share), "分享", onShare, enabled = canShare)
+                    WmIconButton(painterResource(R.drawable.ic_ui_delete), "删除", onDelete, enabled = canDelete)
+                    WmIconButton(painterResource(R.drawable.ic_ui_close), "取消", onCancel)
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    WmActionButton(selectLabel, R.drawable.ic_ui_select_all, onSelectAll)
+                    WmActionButton("分享", R.drawable.ic_ui_share, onShare, enabled = canShare)
+                    WmActionButton("删除", R.drawable.ic_ui_delete, onDelete, enabled = canDelete)
+                    WmActionButton("取消", R.drawable.ic_ui_close, onCancel)
+                }
+            }
         }
     }
 }

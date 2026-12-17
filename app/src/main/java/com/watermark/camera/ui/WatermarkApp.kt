@@ -2,6 +2,11 @@ package com.watermark.camera.ui
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -22,7 +27,9 @@ import com.watermark.camera.ui.camera.CameraScreen
 import com.watermark.camera.ui.collage.CollageHandoff
 import com.watermark.camera.ui.collage.CollageScreen
 import com.watermark.camera.ui.gallery.GalleryScreen
+import com.watermark.camera.ui.design.WmTheme
 import com.watermark.camera.ui.navigation.Routes
+import com.watermark.camera.ui.markup.MarkupScreen
 import com.watermark.camera.ui.onboarding.OnboardingScreen
 import com.watermark.camera.ui.settings.AboutScreen
 import com.watermark.camera.ui.settings.SettingsScreen
@@ -79,7 +86,18 @@ fun WatermarkApp(navController: NavHostController = rememberNavController()) {
         onDispose { navController.removeOnDestinationChangedListener(listener) }
     }
 
-    NavHost(navController = navController, startDestination = startDestination) {
+    val motion = WmTheme.motion
+    // Use the app's short transitions and actually disable them with the system setting.
+    val enter = if (motion.medium > 0) fadeIn(tween(motion.medium)) else EnterTransition.None
+    val exit = if (motion.short > 0) fadeOut(tween(motion.short)) else ExitTransition.None
+    NavHost(
+        navController = navController,
+        startDestination = startDestination,
+        enterTransition = { enter },
+        exitTransition = { exit },
+        popEnterTransition = { enter },
+        popExitTransition = { exit },
+    ) {
 
         composable(Routes.ONBOARDING) { entry ->
             OnboardingScreen(
@@ -119,7 +137,7 @@ fun WatermarkApp(navController: NavHostController = rememberNavController()) {
                             }
                         }
                     },
-                    onOpenViewer = { uri, filter -> navController.navigate(Routes.viewer(uri, filter.name)) },
+                    onOpenViewer = { uri, filter, project -> navController.navigate(Routes.viewer(uri, filter.name, project)) },
                     onSendToCollage = { uris ->
                         CollageHandoff.put(uris)
                         navController.navigate(Routes.COLLAGE)
@@ -133,14 +151,30 @@ fun WatermarkApp(navController: NavHostController = rememberNavController()) {
             arguments = listOf(
                 navArgument(Routes.ARG_URI) { type = NavType.StringType },
                 navArgument(Routes.ARG_FILTER) { type = NavType.StringType; nullable = true; defaultValue = null },
+                navArgument(Routes.ARG_PROJECT) { type = NavType.StringType; nullable = true; defaultValue = null },
             ),
         ) {
             PhotoViewerScreen(
                 onBack = { navController.popBackStack() },
+                onOpenMarkup = { uri -> navController.navigate(Routes.markup(uri)) },
                 onDeleted = { deletedUri ->
                     navController.previousBackStackEntry?.takeIf { it.destination.route == Routes.GALLERY }
                         ?.savedStateHandle?.set("deletedPhotoUri", deletedUri)
                     navController.popBackStack()
+                },
+            )
+        }
+
+        composable(
+            route = Routes.MARKUP,
+            arguments = listOf(navArgument(Routes.ARG_URI) { type = NavType.StringType }),
+        ) {
+            MarkupScreen(
+                onBack = { navController.popBackStack() },
+                onOpenSaved = { uri ->
+                    navController.navigate(Routes.viewer(uri)) {
+                        popUpTo(Routes.MARKUP) { inclusive = true }
+                    }
                 },
             )
         }
@@ -174,6 +208,6 @@ fun WatermarkApp(navController: NavHostController = rememberNavController()) {
 
 
 internal fun orientationForRoute(route: String?): Int = when (route) {
-    Routes.GALLERY, Routes.VIEWER, Routes.COLLAGE -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    Routes.GALLERY, Routes.VIEWER, Routes.COLLAGE, Routes.MARKUP -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
     else -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
 }

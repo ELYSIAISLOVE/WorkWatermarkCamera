@@ -1,6 +1,8 @@
 package com.watermark.camera.ui.viewer
 
 import android.content.Intent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -9,6 +11,16 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,7 +30,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.TextButton
@@ -37,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
@@ -51,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.watermark.camera.R
+import com.watermark.camera.util.Motion
 import com.watermark.camera.ui.common.DeleteFeedback
 import com.watermark.camera.ui.common.rememberDeleteRequest
 import com.watermark.camera.ui.common.FeedbackHost
@@ -75,11 +88,12 @@ import kotlin.math.abs
  * 画面恒深色、单击切换信息层；校验结果用文字明示来源与结论，
  * 不使用「司法认可 / 不可篡改」一类表述。
  */
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun PhotoViewerScreen(
     onBack: () -> Unit,
     onDeleted: (String) -> Unit,
+    onOpenMarkup: (String) -> Unit = {},
     viewModel: PhotoViewerViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -173,9 +187,15 @@ fun PhotoViewerScreen(
     var scale by remember(state.uri) { mutableFloatStateOf(1f) }
     var panX by remember(state.uri) { mutableFloatStateOf(0f) }
     var panY by remember(state.uri) { mutableFloatStateOf(0f) }
-    val allowFlip = scale <= 1.001f && !state.isDeleting && deletion.count == 0 &&
+    var shown by remember { mutableStateOf<ViewerFrame?>(null) }
+    var outgoing by remember { mutableStateOf<ViewerFrame?>(null) }
+    val pageProgress = remember { Animatable(1f) }
+    val animating = outgoing != null
+    val photoReady = shown?.uri == state.uri && !state.isLoading && !state.missing
+    val allowFlip = !animating && !state.isLoading && (shown == null || shown?.uri == state.uri) &&
+        scale <= 1.001f && !state.isDeleting && deletion.count == 0 &&
         !sharing && !shareOptions && !verificationDetails
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .semantics {
@@ -210,15 +230,39 @@ fun PhotoViewerScreen(
         ) {
             val sampleScale = if (scale > 1.2f) 1.65f else 1f
             // Do not display the prior produceState bitmap under the newly selected URI.
-            val bitmap = key(state.uri, state.filePath) {
+            val decoded = key(state.uri, state.filePath) {
                 rememberPhotoFull(
                     path = state.filePath,
                     width = maxWidth * sampleScale,
                     height = maxHeight * sampleScale,
                 )
             }
-            if (bitmap != null) {
-                val bitmapAspect = bitmap.width.toFloat() / bitmap.height
+            val bitmap = decoded.bitmap
+            val duration = Motion.duration(context, R.integer.motion_medium).toInt()
+            LaunchedEffect(state.uri, bitmap, decoded.finished, state.isLoading, state.pageStep, duration) {
+                if (state.isLoading || !decoded.finished) return@LaunchedEffect
+                if (bitmap == null) {
+                    shown = null
+                    return@LaunchedEffect
+                }
+                val previous = shown
+                val animate = previous != null && previous.uri != state.uri && state.pageStep != 0 && duration > 0
+                pageProgress.snapTo(if (animate) 0f else 1f)
+                val next = ViewerFrame(state.uri, bitmap.asImageBitmap(), state.pageStep)
+                outgoing = if (animate) previous else null
+                shown = next
+                if (animate) {
+                    try {
+                        pageProgress.animateTo(1f, tween(duration))
+                    } finally {
+                        outgoing = null
+                    }
+                }
+            }
+
+            val frame = shown
+            if (frame != null) {
+                val bitmapAspect = frame.image.width.toFloat() / frame.image.height
                 val transform = rememberTransformableState { zoomChange, panChange, _ ->
                     val next = (scale * zoomChange).coerceIn(1f, 5f)
                     val screenW = constraints.maxWidth.toFloat()
@@ -231,21 +275,40 @@ fun PhotoViewerScreen(
                     panY = (panY + panChange.y).coerceIn(-y, y)
                     scale = next
                 }
+                outgoing?.let { previous ->
+                    Image(
+                        bitmap = previous.image,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            translationX = viewerPageOffset(size.width, frame.step, pageProgress.value, incoming = false)
+                        },
+                    )
+                }
                 Image(
-                    bitmap = bitmap.asImageBitmap(),
-                    contentDescription = state.fileName.ifEmpty { "照片" },
+                    bitmap = frame.image,
+                    contentDescription = if (photoReady) state.fileName.ifEmpty { "照片" } else null,
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize().transformable(transform, canPan = { scale > 1.001f }).graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = panX
-                        translationY = panY
-                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (photoReady && !animating) {
+                            Modifier.transformable(transform, canPan = { scale > 1.001f })
+                        } else Modifier)
+                        .graphicsLayer {
+                            if (animating) {
+                                translationX = viewerPageOffset(size.width, frame.step, pageProgress.value, incoming = true)
+                            } else {
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = panX
+                                translationY = panY
+                            }
+                        },
                 )
-            } else if (state.isLoading) {
-                CircularProgressIndicator()
-            } else if (state.missing) {
-                Text("照片已移除或暂时无法读取", color = Color.White)
+            }
+            when {
+                (state.isLoading || !decoded.finished) && !photoReady -> CircularProgressIndicator()
+                decoded.finished && bitmap == null && !state.isLoading -> Text("照片已移除或暂时无法读取", color = Color.White)
             }
         }
 
@@ -255,7 +318,7 @@ fun PhotoViewerScreen(
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
                     .background(Color.Black.copy(alpha = 0.45f))
-                    .systemBarsPadding()
+                    .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                     .padding(horizontal = WmSpace.x1, vertical = WmSpace.x1),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -266,32 +329,41 @@ fun PhotoViewerScreen(
                     tint = Color.White,
                 )
                 Spacer(Modifier.weight(1f))
-                if (!state.isLoading && !state.missing) VerificationBadge(
+                if (photoReady && !animating) VerificationBadge(
                     ui = state.verification,
                     onDetails = { verificationDetails = true },
                 )
                 WmIconButton(
+                    icon = painterResource(R.drawable.ic_ui_edit),
+                    contentDescription = "标注照片",
+                    enabled = photoReady && !animating && !state.isDeleting && deletion.count == 0 && !sharing,
+                    onClick = { viewModel.sharePath(state.uri)?.let { onOpenMarkup(state.uri) } },
+                    tint = Color.White,
+                )
+                WmIconButton(
                     icon = painterResource(R.drawable.ic_ui_share),
                     contentDescription = "分享",
-                    enabled = !state.isLoading && !state.missing && !state.isDeleting && deletion.count == 0 && !sharing,
+                    enabled = photoReady && !animating && !state.isDeleting && deletion.count == 0 && !sharing,
                     onClick = { shareOptions = true },
                     tint = Color.White,
                 )
                 WmIconButton(
                     icon = painterResource(R.drawable.ic_ui_delete),
                     contentDescription = "删除",
-                    enabled = !state.isLoading && !state.missing && !state.isDeleting && deletion.count == 0 && !sharing,
+                    enabled = photoReady && !animating && !state.isDeleting && deletion.count == 0 && !sharing,
                     onClick = { deletion.start(1) },
                     tint = Color.White,
                 )
             }
 
-            Column(
+            if (photoReady) Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
                     .background(Color.Black.copy(alpha = 0.55f))
-                    .systemBarsPadding()
+                    .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    .heightIn(max = maxHeight * .42f)
+                    .verticalScroll(key(state.uri) { rememberScrollState() })
                     .padding(horizontal = WmSpace.x3, vertical = WmSpace.x3),
                 verticalArrangement = Arrangement.spacedBy(WmSpace.x2),
             ) {
@@ -308,7 +380,10 @@ fun PhotoViewerScreen(
                         color = Color.White.copy(alpha = 0.72f),
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(WmSpace.x3)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(WmSpace.x3),
+                    verticalArrangement = Arrangement.spacedBy(WmSpace.x1),
+                ) {
                     if (state.width > 0 && state.height > 0) {
                         Text(
                             text = "${state.width} × ${state.height}",
@@ -335,20 +410,22 @@ fun PhotoViewerScreen(
                 onDelete = { viewModel.delete(state.uri) },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .systemBarsPadding()
-                    .padding(bottom = 120.dp),
+                    .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    .padding(bottom = minOf(maxHeight * .35f, 120.dp)),
             )
         } else {
             FeedbackHost(
                 state = feedback,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .systemBarsPadding()
-                    .padding(bottom = 120.dp),
+                    .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    .padding(bottom = minOf(maxHeight * .35f, 120.dp)),
             )
         }
     }
 }
+
+private data class ViewerFrame(val uri: String, val image: ImageBitmap, val step: Int)
 
 private fun verificationLabel(ui: VerificationUi): String = when (ui) {
     VerificationUi.Checking -> "验真进行中"
@@ -392,15 +469,19 @@ private fun Modifier.photoPageSwipe(
             val event = awaitPointerEvent()
             val lead = event.changes.firstOrNull { it.id == first.id } ?: break
             if (event.changes.count { it.pressed || it.previousPressed } > 1 || lead.isConsumed) break
-            if (!lead.pressed) {
-                if (tracking) viewerSwipeDirection(
-                    dx, dy, threshold, hasPrevious, hasNext,
-                )?.let(onFlip)
-                break
-            }
             val delta = lead.positionChange()
             dx += delta.x
             dy += delta.y
+            if (!lead.pressed) {
+                if (tracking) {
+                    val direction = viewerSwipeDirection(dx, dy, threshold, hasPrevious, hasNext)
+                    if (direction != null) {
+                        lead.consume()
+                        onFlip(direction)
+                    }
+                }
+                break
+            }
             if (!tracking && (abs(dx) > slop || abs(dy) > slop)) {
                 val validDirection = (dx < 0 && hasNext) || (dx > 0 && hasPrevious)
                 if (!validDirection || abs(dx) <= abs(dy) * 1.15f) break

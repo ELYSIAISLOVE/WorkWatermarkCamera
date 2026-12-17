@@ -30,6 +30,7 @@ data class PhotoViewerUiState(
     val isDeleting: Boolean = false,
     val hasPrevious: Boolean = false,
     val hasNext: Boolean = false,
+    val pageStep: Int = 0,
 ) {
     val aspectRatio: Float
         get() = if (width > 0 && height > 0) width.toFloat() / height else 3f / 4f

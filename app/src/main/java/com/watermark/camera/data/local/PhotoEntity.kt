@@ -1,6 +1,7 @@
 package com.watermark.camera.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
@@ -9,7 +10,7 @@ import androidx.room.PrimaryKey
  * This is NOT the photo itself (stored in MediaStore/DCIM),
  * but a local index for quick lookup in the collage feature.
  */
-@Entity(tableName = "photos")
+@Entity(tableName = "photos", indices = [Index(value = ["workProjectId", "timestamp"])])
 data class PhotoEntity(
 
     /**
@@ -71,5 +72,6 @@ data class PhotoEntity(
     /**
      * Custom watermark fields stored as JSON string.
      */
-    val watermarkConfigJson: String? = null
+    val watermarkConfigJson: String? = null,
+    val workProjectId: String? = null
 )

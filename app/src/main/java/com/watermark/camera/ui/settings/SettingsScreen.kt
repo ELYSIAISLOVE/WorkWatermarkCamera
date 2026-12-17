@@ -1,5 +1,6 @@
 package com.watermark.camera.ui.settings
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -78,7 +79,7 @@ fun SettingsScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().background(WmTheme.colors.bg)) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -158,14 +159,15 @@ fun SettingsScreen(
                             text = "可跟随手机主题，也可单独选浅色或深色。",
                             style = WmTypography.bodySmall,
                             color = WmTheme.colors.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = WmSpace.x4),
+                            modifier = Modifier.padding(start = WmSpace.x4, end = WmSpace.x4, bottom = WmSpace.x3),
                         )
                     }
                     SettingsGroup("时间与定位") {
                         WmListRow(
                             title = "可信时间",
-                            subtitle = "拍摄时自动记录当前时间来源",
-                            value = state.timeBadge.ifEmpty { "—" },
+                            subtitle = state.timeBadge.takeIf(String::isNotBlank)
+                                ?.let { "拍摄时记录时间来源 · $it" }
+                                ?: "拍摄时自动记录当前时间来源",
                             leading = painterResource(R.drawable.ic_ui_verify),
                         )
                         WmDivider()
@@ -182,8 +184,11 @@ fun SettingsScreen(
                         WmDivider()
                         WmListRow(
                             title = "定位权限",
-                            subtitle = "水印地点与照片坐标需要定位权限",
-                            value = if (state.locationReady) "已授权" else "未授权",
+                            subtitle = if (state.locationReady) {
+                                "已授权，可为水印和照片记录位置"
+                            } else {
+                                "未授权，仍可拍照"
+                            },
                             leading = painterResource(R.drawable.ic_ui_location),
                         )
                     }
@@ -196,7 +201,7 @@ fun SettingsScreen(
                         WmDivider()
                         WmListRow(
                             title = "相册照片记录",
-                            value = "${state.photoCount} 张",
+                            subtitle = "${state.photoCount} 张",
                             leading = painterResource(R.drawable.ic_ui_photo),
                         )
                         WmDivider()
@@ -212,17 +217,20 @@ fun SettingsScreen(
                                     style = WmTypography.bodyMedium,
                                     color = WmTheme.colors.onSurface,
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(WmSpace.x2)) {
-                                    WmSecondaryButton(
-                                        text = "确认清除",
-                                        onClick = viewModel::clearAllPhotos,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    WmSecondaryButton(
-                                        text = "取消",
-                                        onClick = viewModel::cancelClearAll,
-                                        modifier = Modifier.weight(1f),
-                                    )
+                                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                                    val confirm = viewModel::clearAllPhotos
+                                    val cancel = viewModel::cancelClearAll
+                                    if (maxWidth < 280.dp || LocalDensity.current.fontScale > 1.3f) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(WmSpace.x2)) {
+                                            WmSecondaryButton("取消", cancel, Modifier.fillMaxWidth())
+                                            WmSecondaryButton("确认清除", confirm, Modifier.fillMaxWidth())
+                                        }
+                                    } else {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(WmSpace.x2)) {
+                                            WmSecondaryButton("取消", cancel, Modifier.weight(1f))
+                                            WmSecondaryButton("确认清除", confirm, Modifier.weight(1f))
+                                        }
+                                    }
                                 }
                             }
                         } else {
@@ -252,7 +260,7 @@ fun SettingsScreen(
                         WmDivider()
                         WmListRow(
                             title = "版本",
-                            value = state.appVersion.ifEmpty { "—" },
+                            subtitle = state.appVersion.ifEmpty { "—" },
                         )
                     }
                 }

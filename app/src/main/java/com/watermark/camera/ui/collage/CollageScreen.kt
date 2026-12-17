@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -21,6 +22,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.onSizeChanged
 import com.watermark.camera.R
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -32,6 +35,8 @@ import com.watermark.camera.ui.design.components.WmPrimaryButton
 import com.watermark.camera.ui.design.components.WmActionButton
 import com.watermark.camera.ui.design.components.WmSliderRow
 import com.watermark.camera.ui.design.components.WmTopBar
+import com.watermark.camera.ui.design.components.WmSheetHandle
+import com.watermark.camera.ui.design.tokens.WmSize
 import com.watermark.camera.ui.design.tokens.WmTypography
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -94,17 +99,23 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
     }
     val previewKey = listOf(state.photoPaths, state.template, state.frame, state.heading, state.turns,
         state.resumePrompt, state.spacingDp, state.cornerDp, previewEpoch, previewWidth)
+    var lastGoodPreview by remember { mutableStateOf<SheetResult?>(null) }
     val preview by produceState<Pair<List<Any>, Result<SheetResult>>?>(null, previewKey) {
         if (state.photoPaths.isNotEmpty() && !state.resumePrompt && previewWidth > 0) {
             delay(140)
-            value = previewKey to try { Result.success(viewModel.preview(state, previewWidth)) }
+            val rendered = try { Result.success(viewModel.preview(state, previewWidth)) }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { Result.failure(e) }
-        } else value = null
+            rendered.getOrNull()?.let { lastGoodPreview = it }
+            value = previewKey to rendered
+        } else {
+            value = null
+            lastGoodPreview = null
+        }
     }
     val currentPreview = preview?.takeIf { it.first == previewKey }?.second
     val result = currentPreview?.getOrNull()
-    val visiblePreview = if (state.photoPaths.isNotEmpty() && !state.resumePrompt) preview?.second?.getOrNull() else null
+    val visiblePreview = if (state.photoPaths.isNotEmpty() && !state.resumePrompt) result ?: lastGoodPreview else null
     Column(Modifier.fillMaxSize().background(WmTheme.colors.bg).systemBarsPadding().imePadding()) {
         val hasSelection = selectedIndex >= 0 && !state.resumePrompt
         WmTopBar(title = if (hasSelection) "已选第 ${selectedIndex + 1} 张" else "拼图 · ${state.photoPaths.size} 张", onBack = back, actions = {
@@ -113,8 +124,10 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
             }
         })
         if (hasSelection) {
-            FlowRow(
-                Modifier.fillMaxWidth().background(WmTheme.colors.surfaceRaised).padding(horizontal = 8.dp),
+            // One strip keeps the preview usable in short landscape windows and with large fonts.
+            Row(
+                Modifier.fillMaxWidth().background(WmTheme.colors.surfaceRaised)
+                    .horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 WmActionButton("替换", R.drawable.ic_ui_replace, { pick(selectedIndex) }, enabled = !busy)
@@ -140,7 +153,9 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
                             .padding(horizontal = 12.dp, vertical = 5.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text("预览更新失败，显示的是上一次效果。", color = WmTheme.colors.error)
+                        val reason = currentPreview.exceptionOrNull()?.message?.takeIf { it.startsWith("可用内存") }
+                        Text(reason ?: "预览更新失败，显示的是上一次效果。", color = WmTheme.colors.error,
+                            maxLines = 3, overflow = TextOverflow.Ellipsis)
                         WmActionButton("重试预览", R.drawable.ic_ui_rotate, { previewEpoch++ }, enabled = !busy)
                     }
                 } else if (result == null) {
@@ -176,50 +191,77 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
         }
         Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
             (state.error ?: message)?.let { Text(it, color = WmTheme.colors.error, maxLines = 2) }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                WmActionButton("添加", R.drawable.ic_ui_add, { pick() }, enabled = !busy && !state.resumePrompt)
-                WmActionButton("样式", R.drawable.ic_ui_style, { activeSheet = "style" },
-                    enabled = !busy && !state.resumePrompt && state.photoPaths.size >= 2)
-                WmPrimaryButton(text = when {
-                    state.isGenerating -> "保存中…"
-                    state.isImporting -> "读取中…"
-                    else -> "保存拼图"
-                }, onClick = { message = null; viewModel.generate() },
-                    enabled = state.canGenerate && result?.missing?.isEmpty() == true && !state.resumePrompt,
-                    icon = painterResource(R.drawable.ic_ui_save),
-                    busy = state.isGenerating || state.isImporting, modifier = Modifier.weight(1f))
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val stacked = stackCollageFooter(maxWidth.value, LocalDensity.current.fontScale)
+                val actions: @Composable () -> Unit = {
+                    WmActionButton("添加", R.drawable.ic_ui_add, { pick() }, enabled = !busy && !state.resumePrompt)
+                    WmActionButton("样式", R.drawable.ic_ui_style, { activeSheet = "style" },
+                        enabled = !busy && !state.resumePrompt && state.photoPaths.size >= 2)
+                }
+                val save: @Composable (Modifier) -> Unit = { modifier ->
+                    WmPrimaryButton(text = when {
+                        state.isGenerating -> "保存中…"
+                        state.isImporting -> "读取中…"
+                        else -> "保存拼图"
+                    }, onClick = { message = null; viewModel.generate() },
+                        enabled = state.canGenerate && result?.missing?.isEmpty() == true && !state.resumePrompt,
+                        icon = painterResource(R.drawable.ic_ui_save),
+                        busy = busy, modifier = modifier)
+                }
+                if (stacked) Column {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)) { actions() }
+                    save(Modifier.fillMaxWidth())
+                } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    actions()
+                    save(Modifier.weight(1f))
+                }
             }
         }
     }
     if (activeSheet == "style" && !state.resumePrompt) {
-        ModalBottomSheet(onDismissRequest = { activeSheet = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("版式与外框", style = WmTypography.bodyMedium)
-                    WmActionButton("完成", R.drawable.ic_ui_check, { activeSheet = null })
-                }
-                Text("照片版式", style = WmTypography.bodyMedium)
-                if (state.template == CollageTemplate.Grid9) {
-                    Text("每行 3 张，最多 27 张；保留整张照片。", style = WmTypography.bodySmall)
-                }
-                CollageLayoutPicker(state.template, state.photoPaths.size, enabled = !busy,
-                    onSelect = viewModel::setTemplate)
-                Text("表头与外框", style = WmTypography.bodyMedium)
-                CollageFramePicker(state.frame, enabled = !busy, onSelect = viewModel::setFrame)
-                if (state.frame != CollageFrame.PLAIN) {
-                    val h = state.heading
-                    OutlinedTextField(h.title, { viewModel.setHeading(h.copy(title = it)) }, label = { Text("标题") }, singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(h.project, { viewModel.setHeading(h.copy(project = it)) }, label = { Text("项目（可选）") }, singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(h.note, { viewModel.setHeading(h.copy(note = it)) }, label = { Text("备注（可选）") }, singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
-                }
-                WmActionButton(if (showMore) "收起更多" else "更多", R.drawable.ic_ui_chevron_down, { showMore = !showMore })
-                if (showMore) {
-                    WmSliderRow("照片间距", valueText = state.spacingDp.toInt().toString(), value = state.spacingDp,
-                        onValueChange = viewModel::setSpacing, valueRange = 0f..24f, enabled = !busy)
-                    if (state.frame != CollageFrame.PLAIN) {
-                        WmSliderRow("外框圆角", valueText = state.cornerDp.toInt().toString(), value = state.cornerDp,
-                            onValueChange = viewModel::setCorner, valueRange = 0f..24f, enabled = !busy)
+        ModalBottomSheet(
+            onDismissRequest = { activeSheet = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = WmTheme.colors.surfaceRaised,
+            contentColor = WmTheme.colors.onSurface,
+            scrimColor = WmTheme.colors.scrim,
+            dragHandle = { WmSheetHandle() },
+        ) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                Column(Modifier.widthIn(max = WmSize.sheetMaxWidth).fillMaxWidth().imePadding()
+                    .navigationBarsPadding().padding(horizontal = 16.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("版式与外框", style = WmTypography.bodyMedium, modifier = Modifier.weight(1f),
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        WmActionButton("完成", R.drawable.ic_ui_check, { activeSheet = null })
+                    }
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+                        .padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("照片版式", style = WmTypography.bodyMedium)
+                        if (state.template == CollageTemplate.Grid9) {
+                            Text("每行 3 张，最多 27 张；保留整张照片。", style = WmTypography.bodySmall)
+                        }
+                        CollageLayoutPicker(state.template, state.photoPaths.size, enabled = !busy,
+                            onSelect = viewModel::setTemplate)
+                        Text("表头与外框", style = WmTypography.bodyMedium)
+                        CollageFramePicker(state.frame, enabled = !busy, onSelect = viewModel::setFrame)
+                        if (state.frame != CollageFrame.PLAIN) {
+                            val h = state.heading
+                            OutlinedTextField(h.title, { viewModel.setHeading(h.copy(title = it)) }, label = { Text("标题") }, singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(h.project, { viewModel.setHeading(h.copy(project = it)) }, label = { Text("项目（可选）") }, singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(h.note, { viewModel.setHeading(h.copy(note = it)) }, label = { Text("备注（可选）") }, singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
+                        }
+                        WmActionButton(if (showMore) "收起更多" else "更多", R.drawable.ic_ui_chevron_down, { showMore = !showMore })
+                        if (showMore) {
+                            WmSliderRow("照片间距", valueText = state.spacingDp.toInt().toString(), value = state.spacingDp,
+                                onValueChange = viewModel::setSpacing, valueRange = 0f..24f, enabled = !busy)
+                            if (state.frame != CollageFrame.PLAIN) {
+                                WmSliderRow("外框圆角", valueText = state.cornerDp.toInt().toString(), value = state.cornerDp,
+                                    onValueChange = viewModel::setCorner, valueRange = 0f..24f, enabled = !busy)
+                            }
+                        }
                     }
                 }
             }

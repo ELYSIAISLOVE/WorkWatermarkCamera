@@ -78,6 +78,9 @@ interface DatabaseRepository {
     suspend fun visibleUrisBetween(from: Long, until: Long): List<String> =
         photosFor(visibleUris()).filter { it.timestamp >= from && it.timestamp < until }.map { it.uri }
 
+    suspend fun visibleProjectUris(id: String, from: Long, until: Long): List<String> =
+        photosFor(visibleUrisBetween(from, until)).filter { it.workProjectId == id }.map { it.uri }
+
     /** 按快照的 URI 顺序加载照片。 */
     suspend fun photosFor(uris: List<String>): List<PhotoEntity>
 

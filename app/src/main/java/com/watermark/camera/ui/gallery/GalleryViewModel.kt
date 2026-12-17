@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.watermark.camera.data.local.PhotoEntity
+import com.watermark.camera.data.project.WorkProjects
 import com.watermark.camera.domain.repository.DatabaseRepository
 import com.watermark.camera.domain.repository.StorageRepository
 import com.watermark.camera.ui.common.PhotoLocator
@@ -45,6 +46,9 @@ class GalleryViewModel @Inject constructor(
         const val MAX_COLUMNS = 8
     }
 
+    private val projectStore = WorkProjects(appContext)
+    internal val workProjects = MutableStateFlow(projectStore.load(includeRemoved = true))
+
     private val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private val _uiState = MutableStateFlow(
@@ -80,15 +84,21 @@ class GalleryViewModel @Inject constructor(
 
     fun refresh() {
         if (deleting) return
+        workProjects.value = projectStore.load(includeRemoved = true)
         val filter = _uiState.value.dateFilter
+        val projectId = _uiState.value.projectId
         val request = ++generation
         val limit = maxOf(PAGE_SIZE, _uiState.value.items.size)
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, isLoadingMore = false) }
             runCatching {
                 val range = galleryDateRange(filter)
-                val uris = if (range == null) databaseRepository.visibleUris()
-                    else databaseRepository.visibleUrisBetween(range.first, range.second)
+                val uris = when {
+                    projectId != null -> databaseRepository.visibleProjectUris(projectId,
+                        range?.first ?: Long.MIN_VALUE, range?.second ?: Long.MAX_VALUE)
+                    range != null -> databaseRepository.visibleUrisBetween(range.first, range.second)
+                    else -> databaseRepository.visibleUris()
+                }
                 val items = resolve(uris.take(limit))
                 if (request != generation) return@launch
                 visibleUris = uris
@@ -116,6 +126,12 @@ class GalleryViewModel @Inject constructor(
     fun setDateFilter(filter: GalleryDateFilter) {
         if (deleting || filter == _uiState.value.dateFilter || _uiState.value.selectionMode) return
         _uiState.update { it.copy(dateFilter = filter, items = emptyList(), isLoading = true) }
+        refresh()
+    }
+
+    internal fun setProjectFilter(id: String?) {
+        if (deleting || id == _uiState.value.projectId || _uiState.value.selectionMode) return
+        _uiState.update { it.copy(projectId = id, items = emptyList(), isLoading = true) }
         refresh()
     }
 

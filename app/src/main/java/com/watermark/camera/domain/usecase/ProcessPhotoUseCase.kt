@@ -52,7 +52,8 @@ class ProcessPhotoUseCase @Inject constructor(
         val deviceOrientation: OrientationHelper.DeviceOrientation = OrientationHelper.DeviceOrientation.PORTRAIT,
         val locationData: LocationData? = null,
         /** Trusted timestamp frozen at shutter press (requirement R2). */
-        val trustedTime: TrustedTime? = null
+        val trustedTime: TrustedTime? = null,
+        val workProjectId: String? = null
     )
 
     data class SavedPhoto(val uri: Uri, val exifWritten: Boolean, val indexed: Boolean)
@@ -115,7 +116,8 @@ class ProcessPhotoUseCase @Inject constructor(
                 hasExifVerification = published.exifWritten,
                 latitude = processedPhoto.metadata.latitude,
                 longitude = processedPhoto.metadata.longitude,
-                watermarkConfigJson = processedPhoto.metadata.watermarkConfigJson
+                watermarkConfigJson = processedPhoto.metadata.watermarkConfigJson,
+                workProjectId = params.workProjectId
             )
             val indexed = databaseRepository.insertPhoto(photoEntity)
                 .onFailure { error ->

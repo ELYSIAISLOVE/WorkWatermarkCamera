@@ -3,6 +3,7 @@ package com.watermark.camera.ui.design
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Shapes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -68,7 +69,7 @@ fun WmTheme(
             colorScheme = colors.toColorScheme(darkTheme),
             typography = WmTypography,
             shapes = WmShapes,
-            content = content,
+            content = { CompositionLocalProvider(LocalContentColor provides colors.onSurface, content = content) },
         )
     }
 }

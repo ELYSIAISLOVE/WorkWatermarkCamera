@@ -35,4 +35,7 @@ internal fun zoomFaceBounds(spanAvailable: Float, depthAvailable: Float): ZoomFa
 }
 
 internal fun landscapeShutterTouch(availableHeight: Float, regularSize: Float): Float =
-    (availableHeight - 112f).coerceIn(48f, regularSize.coerceAtLeast(48f))
+    captureShutterTouch(availableHeight, regularSize, 56f)
+
+internal fun captureShutterTouch(availableSpan: Float, regularSize: Float, edgeTarget: Float): Float =
+    (availableSpan - edgeTarget * 2f).coerceIn(48f, regularSize.coerceAtLeast(48f))

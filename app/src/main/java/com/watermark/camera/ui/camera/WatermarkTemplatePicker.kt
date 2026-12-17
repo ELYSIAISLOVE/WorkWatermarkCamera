@@ -46,10 +46,12 @@ internal fun WatermarkTemplatePicker(
 ) {
     val templates = remember { WatermarkTemplate.menuEntries() }
     val colors = watermarkSheetPalette()
+    val largeText = LocalDensity.current.fontScale >= 1.3f
     BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
+        val readableWidth = maxWidth / LocalDensity.current.fontScale.coerceAtLeast(1f)
         val cardCount = when {
-            maxWidth < 185.dp -> 1
-            maxWidth < 290.dp || LocalDensity.current.fontScale >= 1.3f -> 2
+            readableWidth < 185.dp -> 1
+            readableWidth < 290.dp -> 2
             else -> 3
         }
         val cardWidth = (maxWidth - WmSpace.x2 * (cardCount - 1).toFloat()) / cardCount.toFloat()
@@ -58,12 +60,12 @@ internal fun WatermarkTemplatePicker(
             templates.indexOf(selected).coerceIn(0, templates.size - cardCount))
         LazyRow(state = scroll, horizontalArrangement = Arrangement.spacedBy(WmSpace.x2)) {
             items(templates, key = { it.name }) { template ->
-                TemplateCard(template, template == selected, { onSelect(template) }, Modifier.width(cardWidth))
+                TemplateCard(template, template == selected, { onSelect(template) }, Modifier.width(cardWidth), largeText)
             }
         }
     }
     Text(
-        text = "共 10 款 · 缩略图为示例，实际效果请看取景框",
+        text = "共 ${templates.size} 款 · 左右滑动查看更多，实际效果请看取景框",
         style = WmTypography.labelMedium,
         color = colors.muted,
         modifier = Modifier.padding(top = WmSpace.x2),
@@ -76,6 +78,7 @@ private fun TemplateCard(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier,
+    largeText: Boolean,
 ) {
     val colors = watermarkSheetPalette()
     val shape = RoundedCornerShape(WmRadius.medium)
@@ -93,13 +96,17 @@ private fun TemplateCard(
             text = template.displayName,
             style = WmTypography.labelMedium,
             color = colors.text,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            minLines = if (largeText) 2 else 1,
+            maxLines = if (largeText) 2 else 1,
+            overflow = TextOverflow.Ellipsis,
         )
         Text(
             text = if (selected) "已选用" else template.description,
             style = WmTypography.labelMedium,
             color = if (selected) colors.accentText else colors.muted,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            minLines = if (largeText) 2 else 1,
+            maxLines = if (largeText) 2 else 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

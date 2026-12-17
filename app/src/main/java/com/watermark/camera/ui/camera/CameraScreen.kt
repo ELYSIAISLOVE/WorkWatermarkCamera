@@ -54,6 +54,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -99,7 +103,14 @@ fun CameraScreen(
     CameraWindowBars(lightNavigation = chromeColor.luminance() > .5f &&
         configuration.screenWidthDp <= configuration.screenHeightDp)
     val state by viewModel.uiState.collectAsState()
+    val projects by viewModel.workProjects.collectAsState()
+    val activeProject by viewModel.activeProject.collectAsState()
+    var projectSheet by rememberSaveable { mutableStateOf(false) }
     val feedback = rememberFeedbackState()
+    var savedReceipt by remember { mutableStateOf<String?>(null) }
+    var albumPhoto by remember { mutableStateOf<Pair<String, ImageBitmap?>?>(null) }
+    var savedPreviewBounds by remember { mutableStateOf<Rect?>(null) }
+    var savedAlbumBounds by remember { mutableStateOf<Rect?>(null) }
     var gridLines by remember(context) { mutableStateOf(UiPrefs.gridLines(context)) }
     DisposableEffect(context) {
         val prefs = UiPrefs.get(context)
@@ -188,7 +199,11 @@ fun CameraScreen(
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
             when (event) {
-                is CameraUiEvent.Saved -> feedback.show(event.message)
+                is CameraUiEvent.Saved -> {
+                    val warning = event.warning
+                    if (warning != null) feedback.show(warning)
+                    if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) savedReceipt = event.uri
+                }
                 is CameraUiEvent.Message ->
                     if (event.isError) feedback.error(event.text) else feedback.show(event.text)
             }
@@ -279,7 +294,8 @@ fun CameraScreen(
                     ) {
                         val frame = cameraFrameBounds(maxWidth.value, maxHeight.value, landscape)
                         if (frame.width > 0f && frame.height > 0f) {
-                            Box(Modifier.size(frame.width.dp, frame.height.dp)) {
+                            Box(Modifier.size(frame.width.dp, frame.height.dp)
+                                .onGloballyPositioned { savedPreviewBounds = it.boundsInRoot() }) {
                                 viewfinderContent()
                                 CameraZoomDial(
                                     ratio = state.zoomRatio,
@@ -302,6 +318,8 @@ fun CameraScreen(
                     onToggleFlash = viewModel::toggleFlash,
                     onOpenSettings = onOpenSettings,
                     modifier = tools,
+                    projectName = activeProject?.name,
+                    onOpenProjects = { projectSheet = true },
                 )
                 CaptureRow(
                     vertical = landscape,
@@ -316,8 +334,18 @@ fun CameraScreen(
                     onCapture = { viewModel.capture(previewView?.display?.rotation ?: rotation) },
                     onWatermark = { editContent = false; panelOpen = true },
                     modifier = actions,
+                    onGalleryBounds = { savedAlbumBounds = it },
+                    onGalleryImage = { uri, image -> albumPhoto = uri to image },
                 )
             }
+
+            CaptureSavedMotion(
+                savedReceipt,
+                albumPhoto?.takeIf { it.first == savedReceipt }?.second,
+                savedPreviewBounds,
+                savedAlbumBounds,
+                Modifier.matchParentSize(),
+            )
 
             if (state.progressVisible) {
                 WmOverlayProgress(
@@ -356,6 +384,19 @@ fun CameraScreen(
                     .padding(bottom = WmSize.controlRow),
             )
         }
+    }
+
+    if (projectSheet) {
+        WorkProjectSheet(
+            projects = projects,
+            active = activeProject,
+            currentTemplate = state.config.template.activeDesign().displayName,
+            onSelect = { viewModel.switchWorkProject(it); projectSheet = false },
+            onCreate = { name, place -> viewModel.saveWorkProject(name, place); projectSheet = false },
+            onEdit = viewModel::editWorkProject,
+            onRemove = viewModel::removeWorkProject,
+            onDismiss = { projectSheet = false },
+        )
     }
 
     if (placePanelOpen) {

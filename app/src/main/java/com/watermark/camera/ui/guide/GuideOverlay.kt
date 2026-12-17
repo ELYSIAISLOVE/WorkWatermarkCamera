@@ -12,6 +12,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -27,10 +28,12 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -38,6 +41,8 @@ import com.watermark.camera.R
 import com.watermark.camera.ui.design.WmTheme
 import com.watermark.camera.ui.design.components.WmActionButton
 import com.watermark.camera.ui.design.components.WmCard
+import com.watermark.camera.ui.design.motion.rememberWmMotionSpecs
+import com.watermark.camera.ui.design.motion.wmFloatAsState
 import com.watermark.camera.ui.navigation.Routes
 import kotlin.math.roundToInt
 
@@ -117,8 +122,12 @@ private fun GuideOverlay(step: GuideStep, target: Rect?, geometry: GuideGeometry
     val density = LocalDensity.current
     val accent = WmTheme.colors.primary
     val advance by rememberUpdatedState(onNext)
+    val motion = rememberWmMotionSpecs()
+    var shown by remember { mutableStateOf(motion.short <= 0) }
+    val dim by wmFloatAsState(if (shown) 0.66f else 0f, motion.short, "guide scrim")
+    LaunchedEffect(Unit) { shown = true }
     BackHandler(onBack = onSkip)
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize().pointerInput(geometry) {
             // All touch outside the highlighted control is blocked; no underlying
             // photo actions run, even before Compose has updated the tip position.
@@ -139,55 +148,68 @@ private fun GuideOverlay(step: GuideStep, target: Rect?, geometry: GuideGeometry
             val gap = 3.dp.toPx()
             // The measurement may arrive after composition but before drawing.
             val hole = (geometry.target() ?: target)?.inflate(gap)?.intersect(Rect(Offset.Zero, size))
-            if (hole == null) drawRect(Color.Black.copy(alpha = 0.66f))
+            if (hole == null) drawRect(Color.Black.copy(alpha = dim))
             else {
                 clipRect(hole.left, hole.top, hole.right, hole.bottom, ClipOp.Difference) {
-                    drawRect(Color.Black.copy(alpha = 0.66f))
+                    drawRect(Color.Black.copy(alpha = dim))
                 }
                 drawRoundRect(accent, hole.topLeft, hole.size, CornerRadius(10.dp.toPx()), style = Stroke(2.dp.toPx()))
             }
         }
-        val width = maxWidth
-        val height = maxHeight
-        val targetX = target?.let { with(density) { it.center.x.toDp() } }
-        val targetY = target?.let { with(density) { it.center.y.toDp() } }
-        val tipPosition = when {
-            width >= height * 1.15f && targetX != null && targetX > width * .60f -> Alignment.CenterStart
-            width >= height * 1.15f && targetX != null && targetX < width * .40f -> Alignment.CenterEnd
-            targetY != null && targetY < height * .45f -> Alignment.BottomCenter
-            else -> Alignment.TopCenter
-        }
-        val side = tipPosition == Alignment.CenterStart || tipPosition == Alignment.CenterEnd
-        val room = with(density) {
-            when {
-                side -> height * .74f
-                target == null -> height * .54f
-                tipPosition == Alignment.TopCenter -> target.top.toDp() - 14.dp
-                else -> height - target.bottom.toDp() - 14.dp
-            }.coerceIn(112.dp, height.coerceAtLeast(112.dp))
-        }
-        WmCard(
-            modifier = Modifier.align(tipPosition).safeDrawingPadding().padding(12.dp)
-                .widthIn(max = if (side) minOf(350.dp, width * .50f) else 400.dp)
-                .fillMaxWidth().heightIn(max = room),
-        ) {
-            Column {
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("快速上手 · ${step.ordinal + 1}/${GuideStep.entries.size}", color = WmTheme.colors.primaryText,
-                        style = MaterialTheme.typography.labelLarge)
-                    Text(step.title, style = MaterialTheme.typography.titleMedium, color = WmTheme.colors.onSurface)
-                    Text(step.tip, style = MaterialTheme.typography.bodyMedium, color = WmTheme.colors.onSurface)
+        val safe = WindowInsets.safeDrawing
+        val direction = LocalLayoutDirection.current
+        BoxWithConstraints(Modifier.matchParentSize().windowInsetsPadding(safe).padding(10.dp)) {
+            val area = target?.let {
+                with(density) {
+                    val x = safe.getLeft(this, direction).toDp().value + 10f
+                    val y = safe.getTop(this).toDp().value + 10f
+                    GuideArea(it.left.toDp().value - x, it.top.toDp().value - y,
+                        it.right.toDp().value - x, it.bottom.toDp().value - y)
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    WmActionButton("跳过", R.drawable.ic_ui_close, onSkip)
-                    WmActionButton(if (step.next() == null) "完成" else "下一步", R.drawable.ic_ui_chevron_right, onNext)
+            }
+            val layout = guideTipLayout(maxWidth.value, maxHeight.value, area)
+            val align = when (layout.side) {
+                GuideTipSide.Above -> Alignment.TopCenter
+                GuideTipSide.Below -> Alignment.BottomCenter
+                GuideTipSide.Left -> AbsoluteAlignment.CenterLeft
+                GuideTipSide.Right -> AbsoluteAlignment.CenterRight
+            }
+            WmCard(
+                modifier = Modifier.align(align).widthIn(max = layout.width.dp)
+                    .fillMaxWidth().heightIn(max = layout.height.dp),
+                padding = PaddingValues(12.dp),
+            ) {
+                key(step) {
+                    val stackActions = layout.width < 220f && density.fontScale > 1.3f
+                    val footerHeight = if (stackActions) 96f else 48f
+                    val bodyHeight = (layout.height - footerHeight - 24f).coerceAtLeast(0f)
+                    val label = if (step.next() == null) "完成" else "下一步"
+                    // Actions are measured first, never pushed off a short viewport by body text.
+                    if (stackActions) {
+                        WmActionButton(label, R.drawable.ic_ui_chevron_right, onNext, modifier = Modifier.fillMaxWidth())
+                        WmActionButton("跳过", R.drawable.ic_ui_close, onSkip, modifier = Modifier.fillMaxWidth())
+                    } else {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            WmActionButton(label, R.drawable.ic_ui_chevron_right, onNext, modifier = Modifier.weight(1f))
+                            WmActionButton("跳过", R.drawable.ic_ui_close, onSkip, modifier = Modifier.weight(1f))
+                        }
+                    }
+                    if (bodyHeight > 0f) Column(
+                        modifier = Modifier.heightIn(max = bodyHeight.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text("快速上手 · ${step.ordinal + 1}/${GuideStep.entries.size}",
+                            color = WmTheme.colors.primaryText, style = MaterialTheme.typography.labelLarge)
+                        Text(step.title, style = MaterialTheme.typography.titleMedium,
+                            color = WmTheme.colors.onSurface, modifier = Modifier.semantics { heading() })
+                        Text(step.tip, style = MaterialTheme.typography.bodyMedium, color = WmTheme.colors.onSurface)
+                    }
                 }
             }
         }
         if (target != null) {
             Box(Modifier
-                .offset { IntOffset(target.left.roundToInt(), target.top.roundToInt()) }
+                .absoluteOffset { IntOffset(target.left.roundToInt(), target.top.roundToInt()) }
                 .size(with(density) { target.width.toDp() }, with(density) { target.height.toDp() })
                 .clickable(role = Role.Button, onClickLabel = "继续指引", onClick = onNext)
                 .semantics { contentDescription = "指引：${step.target}" })

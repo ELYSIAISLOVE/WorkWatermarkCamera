@@ -16,6 +16,9 @@ import com.watermark.camera.data.model.WatermarkConfig
 import com.watermark.camera.data.model.WatermarkPosition
 import com.watermark.camera.data.model.WatermarkTemplate
 import com.watermark.camera.data.time.TrustedTimeProvider
+import com.watermark.camera.data.project.WorkProject
+import com.watermark.camera.data.project.WorkProjects
+import com.watermark.camera.data.project.projectLabel
 import com.watermark.camera.domain.model.ProcessingState
 import com.watermark.camera.domain.repository.CameraRepoState
 import com.watermark.camera.domain.repository.CameraRepository
@@ -115,6 +118,78 @@ class CameraViewModel @Inject constructor(
     private val captureMutex = Mutex()
     private val previewMutex = Mutex()
 
+    private val projectStore = WorkProjects(appContext)
+    internal val workProjects = MutableStateFlow(projectStore.load())
+    internal val activeProject = MutableStateFlow<WorkProject?>(null)
+    private var ungroupedConfig = _uiState.value.config
+
+    internal fun saveWorkProject(name: String, place: String) {
+        val safe = projectLabel(name)
+        val current = workProjects.value
+        if (safe.isBlank() || current.size >= WorkProjects.MAX_PROJECTS || current.any { it.name == safe }) {
+            emit(CameraUiEvent.Message("请填写不同的项目名称，最多保存 12 个项目"))
+            return
+        }
+        val all = projectStore.load(includeRemoved = true)
+        if (all.size >= WorkProjects.MAX_RECORDS) {
+            emit(CameraUiEvent.Message("项目记录已达到上限", isError = true))
+            return
+        }
+        val entry = projectStore.preset(safe, place, _uiState.value.config.template)
+        projectStore.save(listOf(entry) + all)
+        workProjects.value = listOf(entry) + current
+        switchWorkProject(entry)
+    }
+
+    internal fun removeWorkProject(id: String) {
+        if (!projectStore.remove(id)) return
+        workProjects.value = workProjects.value.filterNot { it.id == id }
+        if (activeProject.value?.id == id) switchWorkProject(null)
+        emit(CameraUiEvent.Message("项目已删除，照片保留在相册"))
+    }
+
+    internal fun editWorkProject(id: String, name: String, place: String) {
+        val entry = projectStore.renameOrMove(id, name, place) ?: return
+        workProjects.value = workProjects.value.map { if (it.id == id) entry else it }
+        val before = activeProject.value?.takeIf { it.id == id } ?: return
+        activeProject.value = entry
+        val placeChanged = before.place != entry.place
+        if (placeChanged) {
+            locationData = null
+            placeAnchor = null
+        }
+        _uiState.update { state ->
+            state.copy(
+                config = state.config.copy(
+                    projectName = if (state.config.projectName == before.name) entry.name else state.config.projectName,
+                    customTitle = if (state.config.customTitle == before.name) entry.name else state.config.customTitle,
+                ),
+                manualPlace = if (placeChanged) entry.place.ifBlank { null } else state.manualPlace,
+                locationText = if (placeChanged) "定位中…" else state.locationText,
+                locationState = if (placeChanged) LocationUiState.LOADING else state.locationState,
+            )
+        }
+        if (placeChanged) refreshLocation()
+    }
+
+    internal fun switchWorkProject(project: WorkProject?) {
+        if (project?.removed == true || project?.id == activeProject.value?.id) return
+        if (activeProject.value == null) ungroupedConfig = _uiState.value.config
+        activeProject.value = project
+        // Set location and config together. A place label is never GPS evidence.
+        locationData = null
+        placeAnchor = null
+        _uiState.update {
+            it.copy(
+                config = project?.applyTo(ungroupedConfig) ?: ungroupedConfig,
+                manualPlace = project?.place?.ifBlank { null },
+                locationText = "定位中…",
+                locationState = LocationUiState.LOADING,
+            )
+        }
+        refreshLocation()
+    }
+
     private var locationData: LocationData? = null
     private var placeAnchor: LocationData? = null
     private val placePrefs = appContext.getSharedPreferences("watermark_places", Context.MODE_PRIVATE)
@@ -156,7 +231,7 @@ class CameraViewModel @Inject constructor(
         Location.distanceBetween(origin.latitude, origin.longitude, fix.latitude, fix.longitude, distance)
         val margin = (origin.accuracy ?: 0f) + (fix.accuracy ?: 0f)
         if (distance[0] > maxOf(120f, margin * 1.5f)) {
-            clearManualPlace()
+            if (activeProject.value != null) switchWorkProject(null) else clearManualPlace()
             emit(CameraUiEvent.Message("位置已变化，请重新选择地点"))
         }
     }
@@ -256,7 +331,8 @@ class CameraViewModel @Inject constructor(
     private fun loadConfig() {
         viewModelScope.launch {
             val config = getWatermarkConfigUseCase().getOrElse { WatermarkConfig() }
-            _uiState.update { it.copy(config = config) }
+            ungroupedConfig = config
+            _uiState.update { it.copy(config = activeProject.value?.applyTo(config) ?: config) }
         }
     }
 
@@ -267,7 +343,7 @@ class CameraViewModel @Inject constructor(
     ) {
         val updated = transform(_uiState.value.config)
         _uiState.update { it.copy(config = updated) }
-        if (!persist) return
+        if (activeProject.value != null || !persist) return
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { saveWatermarkConfigUseCase(updated) }
                 .onFailure { Logger.w(TAG, "save config failed: ${it.message}") }
@@ -350,7 +426,7 @@ class CameraViewModel @Inject constructor(
                     }
                 } finally {
                     locationData = null
-                    clearManualPlace()
+                    if (activeProject.value == null) clearManualPlace()
                     _uiState.update { it.copy(locationState = LocationUiState.LOADING, locationText = "定位中…") }
                 }
             }
@@ -375,12 +451,13 @@ class CameraViewModel @Inject constructor(
         if (locationData == null) {
             _uiState.update { it.copy(locationState = LocationUiState.LOADING, locationText = "定位中…") }
         }
+        val request = locationRefresh.value
         val pair = try {
             getLocationUseCase.getLocationWithText { fix ->
-                if (!locationUnavailable()) {
+                if (request == locationRefresh.value && !locationUnavailable()) {
                     locationData = fix
                     checkManualPlace(fix)
-                    _uiState.update { it.copy(locationState = LocationUiState.OK, locationText = fix.coordinates()) }
+                    if (request == locationRefresh.value) _uiState.update { it.copy(locationState = LocationUiState.OK, locationText = fix.coordinates()) }
                 }
             }
         } catch (e: CancellationException) {
@@ -389,7 +466,7 @@ class CameraViewModel @Inject constructor(
             Logger.w(TAG, "Location request failed", e)
             null
         }
-        if (locationUnavailable()) return
+        if (request != locationRefresh.value || locationUnavailable()) return
         locationData = pair?.first
         if (pair != null) {
             _uiState.update {
@@ -493,6 +570,7 @@ class CameraViewModel @Inject constructor(
         locationUnavailable()
         val frozen = _uiState.value
         val frozenConfig = frozen.config
+        val frozenProjectId = activeProject.value?.id
         val frozenLocationData = currentEvidenceFix()
         val frozenLocation = when {
             frozen.manualPlace != null -> frozen.watermarkLocationText
@@ -523,18 +601,13 @@ class CameraViewModel @Inject constructor(
                                     locationData = frozenLocationData,
                                     deviceOrientation = OrientationHelper.DeviceOrientation.PORTRAIT,
                                     trustedTime = frozenTrustedTime,
+                                    workProjectId = frozenProjectId,
                                 )
                             )
                             processed.onSuccess { photo ->
                                 val uri = photo.uri.toString()
                                 _uiState.update { it.copy(recentPhotoUri = uri) }
-                                val note = when {
-                                    !photo.exifWritten && !photo.indexed -> "照片已存到系统相册，但未写入校验信息，应用相册可能暂不可见"
-                                    !photo.exifWritten -> "照片已保存，但未写入校验信息"
-                                    !photo.indexed -> "照片已存到系统相册，应用相册可能暂不可见"
-                                    else -> "照片已保存"
-                                }
-                                emit(CameraUiEvent.Saved(uri, note))
+                                emit(CameraUiEvent.Saved(uri, captureSavedWarning(photo.exifWritten, photo.indexed)))
                             }.onFailure { error ->
                                 Logger.e(TAG, "Save failed", error)
                                 runCatching { result.close() }
@@ -614,8 +687,16 @@ class CameraViewModel @Inject constructor(
     }
 }
 
-/** 一次性事件：只在 Snackbar / 导航处消费，不参与界面状态。 */
+/** 一次性保存、异常或提示事件，不参与取景状态。 */
 sealed interface CameraUiEvent {
-    data class Saved(val uri: String, val message: String) : CameraUiEvent
+    data class Saved(val uri: String, val warning: String?) : CameraUiEvent
     data class Message(val text: String, val isError: Boolean = false) : CameraUiEvent
+}
+
+
+internal fun captureSavedWarning(exifWritten: Boolean, indexed: Boolean): String? = when {
+    !exifWritten && !indexed -> "照片已存到系统相册，但未写入校验信息，应用相册可能暂不可见"
+    !exifWritten -> "照片已保存，但未写入校验信息"
+    !indexed -> "照片已存到系统相册，应用相册可能暂不可见"
+    else -> null
 }

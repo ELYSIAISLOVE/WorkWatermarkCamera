@@ -23,3 +23,21 @@ internal fun moveCollagePhoto(photos: List<String>, source: String, target: Stri
     if (from < 0 || to < 0 || from == to) return photos
     return photos.toMutableList().apply { add(to, removeAt(from)) }
 }
+
+/** Both secondary labels and the save label must fit alongside their icons and padding. */
+internal fun stackCollageFooter(widthDp: Float, fontScale: Float): Boolean =
+    widthDp < 150f + 112f * fontScale
+
+internal fun collageDragEdgeFactor(y: Float, viewportHeight: Float, edge: Float): Float = when {
+    edge <= 0f -> 0f
+    y < edge -> -1f + (y / edge).coerceIn(0f, 1f)
+    y > viewportHeight - edge -> ((y - viewportHeight + edge) / edge).coerceIn(0f, 1f)
+    else -> 0f
+}
+
+/** Keep the dragged image visible when the finger reaches the top or bottom of a short window. */
+internal fun collageDragGhostTop(fingerY: Float, ghostHeight: Float, viewportHeight: Float, gap: Float): Float {
+    val above = fingerY - ghostHeight - gap
+    val top = if (above >= 0f) above else fingerY + gap
+    return top.coerceIn(0f, (viewportHeight - ghostHeight).coerceAtLeast(0f))
+}

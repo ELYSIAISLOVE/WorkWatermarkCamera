@@ -57,6 +57,7 @@ class PhotoViewerViewModel @Inject constructor(
 
     // Navigation 已解码路由参数，保留 file:// 自身的转义序列以匹配 Room 原始键。
     private val initialUri = savedStateHandle.get<String>(Routes.ARG_URI).orEmpty()
+    private val projectId = savedStateHandle.get<String>(Routes.ARG_PROJECT)
     private val filter = savedStateHandle.get<String>(Routes.ARG_FILTER)?.let { name ->
         GalleryDateFilter.entries.firstOrNull { it.name == name }
     }
@@ -87,8 +88,12 @@ class PhotoViewerViewModel @Inject constructor(
         orderJob = viewModelScope.launch {
             try {
                 val range = galleryDateRange(dateFilter)
-                browserOrder = if (range == null) databaseRepository.visibleUris()
-                    else databaseRepository.visibleUrisBetween(range.first, range.second)
+                browserOrder = when {
+                    projectId != null -> databaseRepository.visibleProjectUris(projectId,
+                        range?.first ?: Long.MIN_VALUE, range?.second ?: Long.MAX_VALUE)
+                    range != null -> databaseRepository.visibleUrisBetween(range.first, range.second)
+                    else -> databaseRepository.visibleUris()
+                }
                 _uiState.update { it.withNeighbors() }
             } catch (e: CancellationException) {
                 throw e
@@ -107,16 +112,16 @@ class PhotoViewerViewModel @Inject constructor(
         val current = _uiState.value
         if (current.uri != fromUri || current.isDeleting) return
         val next = adjacentViewerUri(browserOrder, current.uri, step) ?: return
-        loadPhoto(next)
+        loadPhoto(next, step)
     }
 
-    private fun loadPhoto(uri: String) {
+    private fun loadPhoto(uri: String, pageStep: Int = 0) {
         val current = _uiState.value
         if (current.isDeleting) return
         loadJob?.cancel()
         verificationJob?.cancel()
         savedStateHandle[CURRENT_URI] = uri
-        _uiState.value = PhotoViewerUiState(uri = uri, chromeVisible = current.chromeVisible).withNeighbors()
+        _uiState.value = PhotoViewerUiState(uri = uri, chromeVisible = current.chromeVisible, pageStep = pageStep).withNeighbors()
         loadJob = viewModelScope.launch {
             val photo = try {
                 withContext(Dispatchers.IO) {
@@ -145,7 +150,7 @@ class PhotoViewerViewModel @Inject constructor(
             if (_uiState.value.uri != uri) return@launch
             _uiState.update { state ->
                 (photo ?: PhotoViewerUiState(uri = uri, isLoading = false, missing = true))
-                    .copy(chromeVisible = state.chromeVisible)
+                    .copy(chromeVisible = state.chromeVisible, pageStep = state.pageStep)
                     .withNeighbors()
             }
             if (photo == null) return@launch

@@ -25,4 +25,20 @@ class ViewerOrderTest {
         assertNull(viewerSwipeDirection(80f, 79f, 48f, true, true))
         assertNull(viewerSwipeDirection(100f, 0f, 48f, false, true))
     }
+
+    @Test fun pageMotionUsesWidthAndKeepsBothEdgesAligned() {
+        for (width in listOf(320f, 1220f, 3200f)) {
+            for (step in listOf(-1, 1)) {
+                assertEquals(width * step, viewerPageOffset(width, step, 0f, incoming = true), 0.01f)
+                assertEquals(0f, viewerPageOffset(width, step, 0f, incoming = false), 0.01f)
+                for (fraction in listOf(0.2f, 0.5f, 0.9f)) {
+                    val entering = viewerPageOffset(width, step, fraction, incoming = true)
+                    val leaving = viewerPageOffset(width, step, fraction, incoming = false)
+                    assertEquals(width * step, entering - leaving, 0.01f)
+                }
+                assertEquals(0f, viewerPageOffset(width, step, 1f, incoming = true), 0.01f)
+                assertEquals(-width * step, viewerPageOffset(width, step, 1f, incoming = false), 0.01f)
+            }
+        }
+    }
 }

@@ -88,5 +88,13 @@ class CameraLayoutBoundsTest {
             assertTrue(landscapeShutterTouch(short, 88f) >= 48f)
         }
     }
+    @Test fun narrowPortraitAndShortLandscapeKeepThreeNonOverlappingTouchTargets() {
+        for (span in listOf(144f, 156f, 168f, 175f, 176f, 192f, 240f)) {
+            val side = if (span < 176f) 48f else 56f
+            val shutter = captureShutterTouch(span, 88f, side)
+            assertTrue(shutter >= 48f)
+            assertTrue(shutter + side * 2 <= span)
+        }
+    }
 
 }

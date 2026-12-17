@@ -218,17 +218,7 @@ private fun WmTextField(
     onChange: (String) -> Unit,
     lastField: Boolean = false,
 ) {
-    val requester = remember { BringIntoViewRequester() }
     val focusManager = LocalFocusManager.current
-    var hasFocus by remember { mutableStateOf(false) }
-    val keyboardBottom = WindowInsets.ime.getBottom(LocalDensity.current)
-    LaunchedEffect(hasFocus, keyboardBottom) {
-        if (hasFocus) {
-            // 滚动容器先按当前键盘高度重新布局，再将输入框移入可见区域。
-            withFrameNanos { }
-            requester.bringIntoView()
-        }
-    }
     val p = watermarkSheetPalette()
     OutlinedTextField(
         value = value,
@@ -251,11 +241,27 @@ private fun WmTextField(
         ),
         keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
         modifier = Modifier
-            .bringIntoViewRequester(requester)
-            .onFocusChanged { hasFocus = it.isFocused }
+            .cameraImeVisibleField()
             .fillMaxWidth()
             .heightIn(min = WmSize.fieldMin),
     )
+}
+
+/** Let a focused field stay visible while modal constraints change with the keyboard. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun Modifier.cameraImeVisibleField(): Modifier {
+    val requester = remember { BringIntoViewRequester() }
+    var hasFocus by remember { mutableStateOf(false) }
+    val keyboardBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+    LaunchedEffect(hasFocus, keyboardBottom) {
+        if (hasFocus) {
+            // 滚动容器先按当前键盘高度重新布局，再将输入框移入可见区域。
+            withFrameNanos { }
+            requester.bringIntoView()
+        }
+    }
+    return bringIntoViewRequester(requester).onFocusChanged { hasFocus = it.isFocused }
 }
 
 internal data class WatermarkSheetPalette(
