@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.onSizeChanged
@@ -32,6 +33,9 @@ import com.watermark.camera.data.collage.CollageTemplate
 import com.watermark.camera.data.collage.SheetResult
 import com.watermark.camera.ui.design.WmTheme
 import com.watermark.camera.ui.design.components.WmPrimaryButton
+import com.watermark.camera.ui.guide.GuidedContent
+import com.watermark.camera.ui.guide.guideTarget
+import com.watermark.camera.util.UiPrefs
 import com.watermark.camera.ui.design.components.WmActionButton
 import com.watermark.camera.ui.design.components.WmSliderRow
 import com.watermark.camera.ui.design.components.WmTopBar
@@ -52,8 +56,19 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
     // Keep the previous saved-state type so an upgrade can safely restore the draft screen.
     var activeSheet by rememberSaveable { mutableStateOf<String?>(null) }
     val busy = state.isGenerating || state.isImporting
+    val guidePrefs = UiPrefs.get(LocalContext.current)
+    var guideIndex by rememberSaveable {
+        val first = !guidePrefs.getBoolean(COLLAGE_GUIDE_SEEN, false)
+        mutableIntStateOf(if (first) CollageGuideStep.ADD.ordinal else -1)
+    }
     val selectedIndex = state.photoPaths.indexOfFirst { it == selectedPath }
     var discard by rememberSaveable { mutableStateOf(false) }
+    val canShowGuide = !state.resumePrompt && !discard && activeSheet == null && !busy
+    val guideStep = CollageGuideStep.entries.getOrNull(guideIndex).takeIf { canShowGuide }
+    val finishGuide = {
+        guidePrefs.edit().putBoolean(COLLAGE_GUIDE_SEEN, true).apply()
+        guideIndex = -1
+    }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
     var previewEpoch by remember { mutableIntStateOf(0) }
     var previewWidth by remember { mutableIntStateOf(0) }
@@ -116,105 +131,115 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
     val currentPreview = preview?.takeIf { it.first == previewKey }?.second
     val result = currentPreview?.getOrNull()
     val visiblePreview = if (state.photoPaths.isNotEmpty() && !state.resumePrompt) result ?: lastGoodPreview else null
-    Column(Modifier.fillMaxSize().background(WmTheme.colors.bg).systemBarsPadding().imePadding()) {
-        val hasSelection = selectedIndex >= 0 && !state.resumePrompt
-        WmTopBar(title = if (hasSelection) "已选第 ${selectedIndex + 1} 张" else "拼图 · ${state.photoPaths.size} 张", onBack = back, actions = {
-            if (!hasSelection && state.photoPaths.isNotEmpty() && !state.resumePrompt) {
-                WmActionButton("丢弃草稿", R.drawable.ic_ui_delete, { discard = true }, enabled = !busy)
-            }
-        })
-        if (hasSelection) {
-            // One strip keeps the preview usable in short landscape windows and with large fonts.
-            Row(
-                Modifier.fillMaxWidth().background(WmTheme.colors.surfaceRaised)
-                    .horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                WmActionButton("替换", R.drawable.ic_ui_replace, { pick(selectedIndex) }, enabled = !busy)
-                WmActionButton("旋转 90°", R.drawable.ic_ui_rotate,
-                    { selectedPath?.let(viewModel::rotate) },
-                    enabled = !busy && result?.missing?.contains(selectedIndex) == false)
-                WmActionButton("移除", R.drawable.ic_ui_delete,
-                    { viewModel.remove(selectedIndex) }, enabled = !busy)
-            }
+    GuidedContent(guideStep, onNext = {
+        if (guideStep != null && guideIndex == guideStep.ordinal) {
+            if (guideStep.isLast) finishGuide() else guideIndex++
         }
-        Box(Modifier.fillMaxWidth().weight(1f).onSizeChanged {
-            if (it.width > 0) previewWidth = ((it.width + 63) / 64 * 64).coerceAtMost(1800)
-        }) {
-            if (visiblePreview != null) {
-                val displayedPaths = if (result != null) state.photoPaths else emptyList()
-                CollageWorkspace(visiblePreview, displayedPaths, selectedPath, !busy && result != null,
-                    onSelect = viewModel::select, onMove = viewModel::movePhoto,
-                    modifier = Modifier.fillMaxSize())
-                if (currentPreview?.isFailure == true) {
-                    Column(
-                        Modifier.align(Alignment.TopCenter).padding(8.dp)
-                            .background(WmTheme.colors.surface, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 12.dp, vertical = 5.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        val reason = currentPreview.exceptionOrNull()?.message?.takeIf { it.startsWith("可用内存") }
-                        Text(reason ?: "预览更新失败，显示的是上一次效果。", color = WmTheme.colors.error,
-                            maxLines = 3, overflow = TextOverflow.Ellipsis)
-                        WmActionButton("重试预览", R.drawable.ic_ui_rotate, { previewEpoch++ }, enabled = !busy)
-                    }
-                } else if (result == null) {
-                    CircularProgressIndicator(Modifier.align(Alignment.TopEnd).padding(8.dp).size(22.dp))
+    }, onSkip = finishGuide) {
+        Column(Modifier.fillMaxSize().background(WmTheme.colors.bg).systemBarsPadding().imePadding()) {
+            val hasSelection = selectedIndex >= 0 && !state.resumePrompt
+            WmTopBar(title = if (hasSelection) "已选第 ${selectedIndex + 1} 张" else "拼图 · ${state.photoPaths.size} 张", onBack = back, actions = {
+                WmActionButton("引导", R.drawable.ic_ui_info,
+                    onClick = { guideIndex = CollageGuideStep.ADD.ordinal }, enabled = canShowGuide)
+                if (!hasSelection && state.photoPaths.isNotEmpty() && !state.resumePrompt) {
+                    WmActionButton("丢弃草稿", R.drawable.ic_ui_delete, { discard = true }, enabled = !busy)
                 }
-            } else if (!state.resumePrompt) {
-                Column(Modifier.align(Alignment.Center).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    when {
-                        state.photoPaths.isEmpty() -> {
-                            Text("选至少 2 张照片开始拼图")
-                            WmActionButton("从手机相册选照片", R.drawable.ic_ui_photo, { pick() }, enabled = !busy)
-                        }
-                        currentPreview?.isFailure == true -> {
-                            Text(currentPreview.exceptionOrNull()?.message?.takeIf { it.startsWith("可用内存") }
-                                ?: "照片无法预览，请尝试替换。", color = WmTheme.colors.error)
+            })
+            if (hasSelection) {
+                // One strip keeps the preview usable in short landscape windows and with large fonts.
+                Row(
+                    Modifier.fillMaxWidth().background(WmTheme.colors.surfaceRaised)
+                        .horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    WmActionButton("替换", R.drawable.ic_ui_replace, { pick(selectedIndex) }, enabled = !busy)
+                    WmActionButton("旋转 90°", R.drawable.ic_ui_rotate,
+                        { selectedPath?.let(viewModel::rotate) },
+                        enabled = !busy && result?.missing?.contains(selectedIndex) == false)
+                    WmActionButton("移除", R.drawable.ic_ui_delete,
+                        { viewModel.remove(selectedIndex) }, enabled = !busy)
+                }
+            }
+            Box(Modifier.fillMaxWidth().weight(1f).onSizeChanged {
+                if (it.width > 0) previewWidth = ((it.width + 63) / 64 * 64).coerceAtMost(1800)
+            }) {
+                if (visiblePreview != null) {
+                    val displayedPaths = if (result != null) state.photoPaths else emptyList()
+                    CollageWorkspace(visiblePreview, displayedPaths, selectedPath, !busy && result != null,
+                        onSelect = viewModel::select, onMove = viewModel::movePhoto,
+                        modifier = Modifier.fillMaxSize())
+                    if (currentPreview?.isFailure == true) {
+                        Column(
+                            Modifier.align(Alignment.TopCenter).padding(8.dp)
+                                .background(WmTheme.colors.surface, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            val reason = currentPreview.exceptionOrNull()?.message?.takeIf { it.startsWith("可用内存") }
+                            Text(reason ?: "预览更新失败，显示的是上一次效果。", color = WmTheme.colors.error,
+                                maxLines = 3, overflow = TextOverflow.Ellipsis)
                             WmActionButton("重试预览", R.drawable.ic_ui_rotate, { previewEpoch++ }, enabled = !busy)
                         }
-                        else -> CircularProgressIndicator(Modifier.size(28.dp))
+                    } else if (result == null) {
+                        CircularProgressIndicator(Modifier.align(Alignment.TopEnd).padding(8.dp).size(22.dp))
+                    }
+                } else if (!state.resumePrompt) {
+                    Column(Modifier.align(Alignment.Center).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        when {
+                            state.photoPaths.isEmpty() -> {
+                                Text("选至少 2 张照片开始拼图", modifier = Modifier.guideTarget(CollageGuideStep.EDIT))
+                                WmActionButton("从手机相册选照片", R.drawable.ic_ui_photo, { pick() }, enabled = !busy)
+                            }
+                            currentPreview?.isFailure == true -> {
+                                Text(currentPreview.exceptionOrNull()?.message?.takeIf { it.startsWith("可用内存") }
+                                    ?: "照片无法预览，请尝试替换。", color = WmTheme.colors.error)
+                                WmActionButton("重试预览", R.drawable.ic_ui_rotate, { previewEpoch++ }, enabled = !busy)
+                            }
+                            else -> CircularProgressIndicator(Modifier.size(28.dp))
+                        }
                     }
                 }
             }
-        }
-        if (!state.resumePrompt && state.photoPaths.isNotEmpty()) {
-            val hint = when {
-                result?.missing?.isNotEmpty() == true -> "有照片缺失，可长按后替换"
-                selectedIndex >= 0 -> "已选第 ${selectedIndex + 1} 张 · 长按后拖动可排序"
-                state.photoPaths.size == 1 -> "再添加一张即可保存"
-                else -> "长按松手选中 · 长按后拖动排序"
+            if (!state.resumePrompt && state.photoPaths.isNotEmpty()) {
+                val hint = when {
+                    result?.missing?.isNotEmpty() == true -> "有照片缺失，可长按后替换"
+                    selectedIndex >= 0 -> "已选第 ${selectedIndex + 1} 张 · 长按后拖动可排序"
+                    state.photoPaths.size == 1 -> "再添加一张即可保存"
+                    else -> "长按松手选中 · 长按后拖动排序"
+                }
+                Text(hint, style = WmTypography.bodySmall, maxLines = 1,
+                    modifier = Modifier.padding(start = 12.dp, top = 4.dp).guideTarget(CollageGuideStep.EDIT))
             }
-            Text(hint, style = WmTypography.bodySmall, maxLines = 1,
-                modifier = Modifier.padding(start = 12.dp, top = 4.dp))
-        }
-        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
-            (state.error ?: message)?.let { Text(it, color = WmTheme.colors.error, maxLines = 2) }
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val stacked = stackCollageFooter(maxWidth.value, LocalDensity.current.fontScale)
-                val actions: @Composable () -> Unit = {
-                    WmActionButton("添加", R.drawable.ic_ui_add, { pick() }, enabled = !busy && !state.resumePrompt)
-                    WmActionButton("样式", R.drawable.ic_ui_style, { activeSheet = "style" },
-                        enabled = !busy && !state.resumePrompt && state.photoPaths.size >= 2)
-                }
-                val save: @Composable (Modifier) -> Unit = { modifier ->
-                    WmPrimaryButton(text = when {
-                        state.isGenerating -> "保存中…"
-                        state.isImporting -> "读取中…"
-                        else -> "保存拼图"
-                    }, onClick = { message = null; viewModel.generate() },
-                        enabled = state.canGenerate && result?.missing?.isEmpty() == true && !state.resumePrompt,
-                        icon = painterResource(R.drawable.ic_ui_save),
-                        busy = busy, modifier = modifier)
-                }
-                if (stacked) Column {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)) { actions() }
-                    save(Modifier.fillMaxWidth())
-                } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    actions()
-                    save(Modifier.weight(1f))
+            Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+                (state.error ?: message)?.let { Text(it, color = WmTheme.colors.error, maxLines = 2) }
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val stacked = stackCollageFooter(maxWidth.value, LocalDensity.current.fontScale)
+                    val actions: @Composable () -> Unit = {
+                        WmActionButton("添加", R.drawable.ic_ui_add, { pick() },
+                            enabled = !busy && !state.resumePrompt, modifier = Modifier.guideTarget(CollageGuideStep.ADD))
+                        WmActionButton("样式", R.drawable.ic_ui_style, { activeSheet = "style" },
+                            enabled = !busy && !state.resumePrompt && state.photoPaths.size >= 2,
+                            modifier = Modifier.guideTarget(CollageGuideStep.STYLE))
+                    }
+                    val save: @Composable (Modifier) -> Unit = { modifier ->
+                        WmPrimaryButton(text = when {
+                            state.isGenerating -> "保存中…"
+                            state.isImporting -> "读取中…"
+                            else -> "保存拼图"
+                        }, onClick = { message = null; viewModel.generate() },
+                            enabled = state.canGenerate && result?.missing?.isEmpty() == true && !state.resumePrompt,
+                            icon = painterResource(R.drawable.ic_ui_save),
+                            busy = busy, modifier = modifier.guideTarget(CollageGuideStep.SAVE))
+                    }
+                    if (stacked) Column {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)) { actions() }
+                        save(Modifier.fillMaxWidth())
+                    } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        actions()
+                        save(Modifier.weight(1f))
+                    }
                 }
             }
         }

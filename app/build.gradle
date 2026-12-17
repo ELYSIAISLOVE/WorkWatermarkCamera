@@ -99,6 +99,16 @@ android {
     }
 }
 
+// Robolectric viewport scenarios need separate workers so Compose window state
+// from one screen density does not bleed into another scenario.
+if (providers.gradleProperty('collageGuideUi').isPresent()) {
+    android.sourceSets.test.java.srcDir('src/testGuideUi/java')
+    tasks.withType(Test).configureEach {
+        filter.includeTestsMatching('com.watermark.camera.ui.collage.CollageGuide*HostTest')
+        forkEvery = 1
+    }
+}
+
 dependencies {
     // ==================== Kotlin Core ====================
     implementation "org.jetbrains.kotlin:kotlin-stdlib:$kotlin_version"
