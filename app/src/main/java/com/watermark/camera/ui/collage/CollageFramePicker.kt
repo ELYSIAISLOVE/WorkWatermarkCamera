@@ -59,7 +59,7 @@ internal fun CollageFramePicker(current: CollageFrame, enabled: Boolean, onSelec
                 Box(Modifier.fillMaxWidth().aspectRatio(288f / 154f).clip(RoundedCornerShape(6.dp))) {
                     Image(thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
                     if (selected) Box(
-                        Modifier.align(Alignment.TopEnd).padding(3.dp).size(20.dp)
+                        Modifier.align(Alignment.BottomEnd).padding(3.dp).size(20.dp)
                             .background(colors.primary, RoundedCornerShape(10.dp)),
                         contentAlignment = Alignment.Center,
                     ) {

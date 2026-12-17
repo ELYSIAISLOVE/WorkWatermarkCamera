@@ -21,6 +21,34 @@ class CollageCompactControlsTest {
         assertEquals(1f, collageDragEdgeFactor(120f, 100f, 25f),.0001f)
     }
 
+    @Test fun dragEdgeAccelerationIsSmoothAndSymmetric() {
+        assertEquals(-1f, smoothCollageEdgeFactor(0f, 100f, 20f), 0.0001f)
+        assertEquals(-0.15625f, smoothCollageEdgeFactor(15f, 100f, 20f), 0.0001f)
+        assertEquals(0f, smoothCollageEdgeFactor(20f, 100f, 20f), 0.0001f)
+        assertEquals(0.15625f, smoothCollageEdgeFactor(85f, 100f, 20f), 0.0001f)
+        assertEquals(1f, smoothCollageEdgeFactor(100f, 100f, 20f), 0.0001f)
+    }
+
+    @Test fun liftedThumbnailDoesNotFlipInTheDeadBand() {
+        assertTrue(collageGhostAbove(-5f, true, 8f))
+        assertFalse(collageGhostAbove(5f, false, 8f))
+        assertFalse(collageGhostAbove(-9f, true, 8f))
+        assertTrue(collageGhostAbove(9f, false, 8f))
+    }
+
+    @Test fun dropAndUndoIdentityForSmallAndFullGrids() {
+        for (size in listOf(2, 9, 27)) {
+            val originals = (1..size).map(Int::toString)
+            val reordered = moveCollagePhoto(originals, originals.first(), originals.last())
+            assertEquals(originals.first(), reordered.last())
+            assertEquals(originals.drop(1), reordered.dropLast(1))
+            val undo = CollageOrderUndo(originals, reordered)
+            assertEquals(originals, undo.restore(reordered))
+            assertNull(undo.restore(reordered.dropLast(1)))
+            assertEquals(originals, moveCollagePhoto(reordered, originals.first(), reordered.first()))
+        }
+    }
+
     @Test fun dragThumbnailFlipsBelowFingerAtTopAndClampsInShortViewport() {
         assertEquals(14f, collageDragGhostTop(2f, 80f, 250f, 12f),.0001f)
         assertEquals(58f, collageDragGhostTop(150f, 80f, 250f, 12f),.0001f)

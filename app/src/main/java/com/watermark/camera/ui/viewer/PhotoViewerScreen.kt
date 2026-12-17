@@ -2,6 +2,7 @@ package com.watermark.camera.ui.viewer
 
 import android.content.Intent
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -42,6 +43,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -53,6 +55,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -78,6 +81,7 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -190,11 +194,64 @@ fun PhotoViewerScreen(
     var shown by remember { mutableStateOf<ViewerFrame?>(null) }
     var outgoing by remember { mutableStateOf<ViewerFrame?>(null) }
     val pageProgress = remember { Animatable(1f) }
+    val mediumDuration = Motion.duration(context, R.integer.motion_medium).toInt()
+    val shortDuration = Motion.duration(context, R.integer.motion_short).toInt()
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+    var peek by remember { mutableStateOf<ViewerPeek?>(null) }
+    var peekImage by remember(peek) { mutableStateOf<ImageBitmap?>(null) }
+    var committedFrom by remember { mutableStateOf<String?>(null) }
+    var returnJob by remember { mutableStateOf<Job?>(null) }
     val animating = outgoing != null
     val photoReady = shown?.uri == state.uri && !state.isLoading && !state.missing
-    val allowFlip = !animating && !state.isLoading && (shown == null || shown?.uri == state.uri) &&
-        scale <= 1.001f && !state.isDeleting && deletion.count == 0 &&
-        !sharing && !shareOptions && !verificationDetails
+    val allowFlip = !animating && committedFrom == null && returnJob == null && !state.isLoading &&
+        (shown == null || shown?.uri == state.uri) && scale <= 1.001f && !state.isDeleting &&
+        deletion.count == 0 && !sharing && !shareOptions && !verificationDetails
+
+    fun clearDrag() {
+        dragFraction = 0f
+        peek = null
+    }
+
+    fun returnDrag() {
+        val duration = viewerRemainingDuration(shortDuration, abs(dragFraction))
+        if (duration == 0) {
+            clearDrag()
+            return
+        }
+        returnJob = scope.launch {
+            try {
+                Animatable(dragFraction).animateTo(0f, tween(duration, easing = FastOutSlowInEasing)) {
+                    dragFraction = value
+                }
+            } finally {
+                clearDrag()
+                returnJob = null
+            }
+        }
+    }
+
+    LaunchedEffect(peek) {
+        val request = peek ?: return@LaunchedEffect
+        peekImage = viewModel.peekThumbnail(request.uri, request.step)?.asImageBitmap()
+    }
+
+    val updateDrag by rememberUpdatedState<(String, Float) -> Unit> { uri, fraction ->
+        dragFraction = fraction
+        val direction = when {
+            fraction < 0f -> 1
+            fraction > 0f -> -1
+            else -> 0
+        }
+        peek = if (direction == 0) null else ViewerPeek(uri, direction)
+    }
+    val releaseDrag by rememberUpdatedState<(String, Int?) -> Unit> { uri, step ->
+        if (step != null && viewModel.move(uri, step)) {
+            committedFrom = uri
+        } else returnDrag()
+    }
+    val cancelDrag by rememberUpdatedState<() -> Unit> {
+        if (committedFrom == null && returnJob == null) clearDrag()
+    }
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -202,19 +259,20 @@ fun PhotoViewerScreen(
                 if (allowFlip) customActions = buildList {
                     if (state.hasPrevious) add(CustomAccessibilityAction("上一张照片") {
                         viewModel.move(state.uri, -1)
-                        true
                     })
                     if (state.hasNext) add(CustomAccessibilityAction("下一张照片") {
                         viewModel.move(state.uri, 1)
-                        true
                     })
                 }
             }
             .then(
                 if (allowFlip && (state.hasPrevious || state.hasNext)) {
-                    Modifier.photoPageSwipe(state.uri, state.hasPrevious, state.hasNext) { direction ->
-                        viewModel.move(state.uri, direction)
-                    }
+                    Modifier.photoPageSwipe(
+                        state.uri, state.hasPrevious, state.hasNext,
+                        onDrag = { uri, fraction -> updateDrag(uri, fraction) },
+                        onRelease = { uri, step -> releaseDrag(uri, step) },
+                        onCancel = { cancelDrag() },
+                    )
                 } else Modifier,
             )
             .background(Color.Black)
@@ -238,22 +296,29 @@ fun PhotoViewerScreen(
                 )
             }
             val bitmap = decoded.bitmap
-            val duration = Motion.duration(context, R.integer.motion_medium).toInt()
-            LaunchedEffect(state.uri, bitmap, decoded.finished, state.isLoading, state.pageStep, duration) {
+            LaunchedEffect(state.uri, bitmap, decoded.finished, state.isLoading, state.pageStep, mediumDuration) {
                 if (state.isLoading || !decoded.finished) return@LaunchedEffect
                 if (bitmap == null) {
                     shown = null
+                    committedFrom = null
+                    clearDrag()
                     return@LaunchedEffect
                 }
                 val previous = shown
-                val animate = previous != null && previous.uri != state.uri && state.pageStep != 0 && duration > 0
-                pageProgress.snapTo(if (animate) 0f else 1f)
-                val next = ViewerFrame(state.uri, bitmap.asImageBitmap(), state.pageStep)
+                val step = state.pageStep
+                val isHeldPage = previous != null && previous.uri == committedFrom && previous.uri != state.uri
+                val start = if (isHeldPage) (-dragFraction * step).coerceIn(0f, 1f) else 0f
+                val remaining = viewerRemainingDuration(mediumDuration, 1f - start)
+                val animate = previous != null && previous.uri != state.uri && step != 0 && remaining > 0
+                pageProgress.snapTo(if (animate) start else 1f)
+                val next = ViewerFrame(state.uri, bitmap.asImageBitmap(), step)
                 outgoing = if (animate) previous else null
                 shown = next
+                committedFrom = null
+                clearDrag()
                 if (animate) {
                     try {
-                        pageProgress.animateTo(1f, tween(duration))
+                        pageProgress.animateTo(1f, tween(remaining, easing = FastOutSlowInEasing))
                     } finally {
                         outgoing = null
                     }
@@ -262,6 +327,18 @@ fun PhotoViewerScreen(
 
             val frame = shown
             if (frame != null) {
+                val hint = peek
+                val hintImage = peekImage
+                if (hint?.uri == frame.uri && hintImage != null && !animating) {
+                    Image(
+                        bitmap = hintImage,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            translationX = size.width * (hint.step + dragFraction)
+                        },
+                    )
+                }
                 val bitmapAspect = frame.image.width.toFloat() / frame.image.height
                 val transform = rememberTransformableState { zoomChange, panChange, _ ->
                     val next = (scale * zoomChange).coerceIn(1f, 5f)
@@ -300,7 +377,7 @@ fun PhotoViewerScreen(
                             } else {
                                 scaleX = scale
                                 scaleY = scale
-                                translationX = panX
+                                translationX = panX + size.width * dragFraction
                                 translationY = panY
                             }
                         },
@@ -425,6 +502,7 @@ fun PhotoViewerScreen(
     }
 }
 
+private data class ViewerPeek(val uri: String, val step: Int)
 private data class ViewerFrame(val uri: String, val image: ImageBitmap, val step: Int)
 
 private fun verificationLabel(ui: VerificationUi): String = when (ui) {
@@ -451,43 +529,60 @@ private fun VerificationBadge(ui: VerificationUi, onDetails: () -> Unit) {
     )
 }
 
-// Immediately stop if a second finger joins: pinch/zoom never turns the page.
+// A vertical gesture, an existing zoom, or a second finger does not turn the page.
 private fun Modifier.photoPageSwipe(
     uri: String,
     hasPrevious: Boolean,
     hasNext: Boolean,
-    onFlip: (Int) -> Unit,
+    onDrag: (String, Float) -> Unit,
+    onRelease: (String, Int?) -> Unit,
+    onCancel: () -> Unit,
 ): Modifier = pointerInput(uri, hasPrevious, hasNext) {
     val slop = viewConfiguration.touchSlop
-    val threshold = 48.dp.toPx().coerceAtLeast(slop * 2)
+    val flingDistance = 20.dp.toPx().coerceAtLeast(slop * 1.4f)
+    val flingSpeed = 720.dp.toPx()
     awaitEachGesture {
         val first = awaitFirstDown(requireUnconsumed = false)
+        val velocity = VelocityTracker().apply { addPosition(first.uptimeMillis, first.position) }
         var dx = 0f
         var dy = 0f
         var tracking = false
-        while (true) {
-            val event = awaitPointerEvent()
-            val lead = event.changes.firstOrNull { it.id == first.id } ?: break
-            if (event.changes.count { it.pressed || it.previousPressed } > 1 || lead.isConsumed) break
-            val delta = lead.positionChange()
-            dx += delta.x
-            dy += delta.y
-            if (!lead.pressed) {
-                if (tracking) {
-                    val direction = viewerSwipeDirection(dx, dy, threshold, hasPrevious, hasNext)
-                    if (direction != null) {
+        var released = false
+        try {
+            while (true) {
+                val event = awaitPointerEvent()
+                val lead = event.changes.firstOrNull { it.id == first.id } ?: break
+                if (event.changes.count { it.pressed || it.previousPressed } > 1 || lead.isConsumed) break
+                val delta = lead.positionChange()
+                dx += delta.x
+                dy += delta.y
+                velocity.addPosition(lead.uptimeMillis, lead.position)
+                val width = size.width.toFloat()
+                if (!lead.pressed) {
+                    if (tracking) {
+                        val terminal = velocity.calculateVelocity()
+                        val threshold = maxOf(48.dp.toPx(), width * .17f, slop * 2)
+                        val direction = viewerReleaseDirection(dx, dy, terminal.x, terminal.y,
+                            threshold, flingDistance, flingSpeed, hasPrevious, hasNext)
                         lead.consume()
-                        onFlip(direction)
+                        onDrag(uri, viewerDragFraction(dx, width, hasPrevious, hasNext))
+                        released = true
+                        onRelease(uri, direction)
                     }
+                    break
                 }
-                break
+                if (!tracking && (abs(dx) > slop || abs(dy) > slop)) {
+                    val validDirection = (dx < 0 && hasNext) || (dx > 0 && hasPrevious)
+                    if (!validDirection || abs(dx) <= abs(dy) * VIEWER_HORIZONTAL_DOMINANCE) break
+                    tracking = true
+                }
+                if (tracking) {
+                    lead.consume()
+                    onDrag(uri, viewerDragFraction(dx, width, hasPrevious, hasNext))
+                }
             }
-            if (!tracking && (abs(dx) > slop || abs(dy) > slop)) {
-                val validDirection = (dx < 0 && hasNext) || (dx > 0 && hasPrevious)
-                if (!validDirection || abs(dx) <= abs(dy) * 1.15f) break
-                tracking = true
-            }
-            if (tracking) lead.consume()
+        } finally {
+            if (tracking && !released) onCancel()
         }
     }
 }

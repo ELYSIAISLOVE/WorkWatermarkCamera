@@ -15,7 +15,7 @@ android {
         applicationId "com.watermark.camera"
         minSdk min_sdk
         targetSdk target_sdk
-        versionCode 107
+        versionCode 108
         versionName "1.0.2"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"

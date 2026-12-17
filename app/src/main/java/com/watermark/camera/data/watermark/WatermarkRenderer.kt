@@ -1,17 +1,15 @@
 package com.watermark.camera.data.watermark
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.LinearGradient
-import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.text.TextUtils
+import com.watermark.camera.data.material.StationeryMaterial
 import com.watermark.camera.data.model.WatermarkConfig
 import com.watermark.camera.data.model.WatermarkPosition
 import com.watermark.camera.data.model.WatermarkTemplate
@@ -35,27 +33,7 @@ class WatermarkRenderer(context: Context) {
         }
         private val PROJECT_KEYS = setOf("project", "item", "post", "jobId")
 
-        /** Shared, opaque paper tile; stamp transparency is still applied once by the fill. */
-        private val paperTile by lazy {
-            val size = 128
-            val base = WatermarkTemplate.A3_PAPER.backgroundColor
-            fun sample(x: Int, y: Int): Int {
-                var hash = x * 374_761_393 + y * 668_265_263
-                hash = (hash xor (hash ushr 13)) * 1_274_126_177
-                return (hash xor (hash ushr 16)) and 255
-            }
-            fun channel(shift: Int, delta: Int) = (((base ushr shift) and 255) + delta).coerceIn(0, 255)
-            val pixels = IntArray(size * size) { i ->
-                val x = i % size
-                val y = i / size
-                val grain = sample(x, y) / 51 - 2
-                val pulp = sample(x / 3, y / 2) / 85 - 1
-                val fleck = if (sample(x + 43, y + 29) < 15) -4 else 0
-                val tone = grain + pulp + fleck
-                (0xFF shl 24) or (channel(16, tone) shl 16) or (channel(8, tone) shl 8) or channel(0, tone)
-            }
-            Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
-        }
+
     }
 
     private enum class Role { CLOCK, DATE, LOCATION, NOTE, DETAIL, BADGE, TITLE }
@@ -110,10 +88,7 @@ class WatermarkRenderer(context: Context) {
     private val shape = Paint(Paint.ANTI_ALIAS_FLAG)
     private val paperPaint by lazy {
         Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-            shader = BitmapShader(paperTile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).also {
-                // Canonical card coordinates are shared by the preview and the photo rasterizer.
-                it.setLocalMatrix(Matrix().apply { setScale(1.35f, 1.35f) })
-            }
+            shader = StationeryMaterial.warmPaper(stamp = true, scale = 1.35f)
         }
     }
     private val pinPath = Path()
@@ -463,9 +438,12 @@ class WatermarkRenderer(context: Context) {
                         paperPaint.alpha = alpha(WHITE, .72f + .28f * opacity) ushr 24
                         canvas.drawRoundRect(rect, m.radius, m.radius, paperPaint)
                     }
-                    WatermarkTemplate.A4_DOCUMENT ->
-                        gradient(0xFFF8FAFD.toInt(), 0xFFF2F5FA.toInt(), 1f, vertical = true,
-                            fillAlpha = .72f + .28f * opacity)
+                    WatermarkTemplate.A4_DOCUMENT -> {
+                        shape.shader = StationeryMaterial.bluePaper(m.width, m.height)
+                        shape.color = alpha(WHITE, .72f + .28f * opacity)
+                        canvas.drawRoundRect(rect, m.radius, m.radius, shape)
+                        shape.shader = null
+                    }
                     WatermarkTemplate.B1_DATE_TAB -> {
                         val top = layout.topBand.takeIf { it > b * .8f } ?: 0f
                         round(0f, top, m.width, m.height, t.backgroundColor, a = opacity * .99f)
@@ -475,13 +453,33 @@ class WatermarkRenderer(context: Context) {
                         a = if (light) .72f + .28f * opacity else opacity)
                 }
                 if (paper) {
-                    shape.color = alpha(0xFFE7AE67.toInt(), .88f)
+                    shape.shader = LinearGradient(0f, 0f, b * 1.12f, 0f,
+                        0xFFEDC58E.toInt(), 0xFFE5B676.toInt(), Shader.TileMode.CLAMP)
+                    shape.color = alpha(WHITE, .88f)
                     canvas.drawRect(0f, 0f, b * 1.12f, m.height, shape)
-                    shape.color = 0xFF9CA6AA.toInt()
-                    for (f in listOf(.24f, .50f, .76f)) canvas.drawCircle(b * .57f, m.height * f, b * .13f, shape)
+                    shape.shader = null
+                    line(b * 1.10f, 0f, b * 1.10f, m.height, 0x4F64442A, .04f)
+                    for (i in 0..2) {
+                        val cx = b * .57f
+                        val cy = m.height * (.24f + .26f * i)
+                        shape.color = 0xA9FBEDD4.toInt()
+                        canvas.drawCircle(cx, cy + b * .042f, b * .152f, shape)
+                        shape.color = 0xFF7D7264.toInt()
+                        canvas.drawCircle(cx, cy, b * .130f, shape)
+                        shape.color = 0xFF9C8D7B.toInt()
+                        canvas.drawCircle(cx, cy + b * .018f, b * .095f, shape)
+                    }
                     line(m.paddingH + b * .94f, layout.topBand, m.width - m.paddingH, layout.topBand, 0x97716654.toInt())
                 }
-                if (doc) band(layout.topBand, m.width * .59f, darkBlue, b * 1.14f)
+                if (doc) {
+                    val right = m.width * .59f
+                    val y = layout.topBand
+                    band(y, right, StationeryMaterial.blueInk, b * 1.14f)
+                    // Two weights stay distinguishable at thumbnail scale; the thinner ink line
+                    // is inside the existing header gap and never changes the text baseline.
+                    line(0f, y - b * .04f, right, y - b * .04f, alpha(StationeryMaterial.blueInk, opacity), .075f)
+                    line(0f, y + b * .115f, right + b * .12f, y + b * .115f, alpha(StationeryMaterial.blueInk, opacity * .86f), .037f)
+                }
                 if (t == WatermarkTemplate.B2_INDUSTRIAL) {
                     val cut = minOf(m.width - b * .1f, clock.x + textWidth(clock.text, clock.size, true) + b * 1.25f)
                     band(layout.mainBottom + m.paddingV, cut - b * .82f, 0xFFFFC525.toInt(), -b * .82f)

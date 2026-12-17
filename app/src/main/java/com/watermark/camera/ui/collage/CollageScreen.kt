@@ -20,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
@@ -71,7 +72,10 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
     }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
     var previewEpoch by remember { mutableIntStateOf(0) }
+    var undoOrder by remember { mutableStateOf<CollageOrderUndo?>(null) }
+    var pendingDrop by remember { mutableStateOf<Pair<CollageDropFeedback, CollageOrderUndo>?>(null) }
     var previewWidth by remember { mutableIntStateOf(0) }
+    var workspaceSize by remember { mutableStateOf(IntSize.Zero) }
     // A photo can be removed in the system gallery while this draft is in the background.
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         previewEpoch++
@@ -98,7 +102,10 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
             onBack()
         }
     }
-    val back = { if (selectedPath != null && !state.resumePrompt && !busy) viewModel.select(null) else exit() }
+    val back = {
+        pendingDrop = null
+        if (selectedPath != null && !state.resumePrompt && !busy) viewModel.select(null) else exit()
+    }
     BackHandler(onBack = back)
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) {
         if (!state.isGenerating && !state.isImporting) viewModel.flushDraft()
@@ -112,16 +119,20 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
             }
         }
     }
-    val previewKey = listOf(state.photoPaths, state.template, state.frame, state.heading, state.turns,
-        state.resumePrompt, state.spacingDp, state.cornerDp, previewEpoch, previewWidth)
-    var lastGoodPreview by remember { mutableStateOf<SheetResult?>(null) }
+    val immediateKey = listOf(state.photoPaths, state.template, state.frame, state.turns,
+        state.resumePrompt, previewEpoch, previewWidth)
+    val previewKey = immediateKey + listOf(state.heading, state.spacingDp, state.cornerDp)
+    var previousImmediateKey by remember { mutableStateOf<List<Any>?>(null) }
+    var lastGoodPreview by remember { mutableStateOf<Pair<List<String>, SheetResult>?>(null) }
     val preview by produceState<Pair<List<Any>, Result<SheetResult>>?>(null, previewKey) {
         if (state.photoPaths.isNotEmpty() && !state.resumePrompt && previewWidth > 0) {
-            delay(140)
+            val textOrSliderEdit = previousImmediateKey == immediateKey
+            previousImmediateKey = immediateKey
+            if (textOrSliderEdit) delay(140)
             val rendered = try { Result.success(viewModel.preview(state, previewWidth)) }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { Result.failure(e) }
-            rendered.getOrNull()?.let { lastGoodPreview = it }
+            rendered.getOrNull()?.let { lastGoodPreview = state.photoPaths to it }
             value = previewKey to rendered
         } else {
             value = null
@@ -130,7 +141,16 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
     }
     val currentPreview = preview?.takeIf { it.first == previewKey }?.second
     val result = currentPreview?.getOrNull()
-    val visiblePreview = if (state.photoPaths.isNotEmpty() && !state.resumePrompt) result ?: lastGoodPreview else null
+    val visiblePreview = if (state.photoPaths.isNotEmpty() && !state.resumePrompt) {
+        result?.let { state.photoPaths to it } ?: lastGoodPreview
+    } else null
+    val shownDrop = pendingDrop?.takeIf { (_, order) ->
+        currentPreview == null && state.photoPaths == order.after && visiblePreview?.first == order.before
+    }?.first
+    LaunchedEffect(state.photoPaths, currentPreview) {
+        if (currentPreview != null) pendingDrop = null
+        if (undoOrder?.after != state.photoPaths) undoOrder = null
+    }
     GuidedContent(guideStep, onNext = {
         if (guideStep != null && guideIndex == guideStep.ordinal) {
             if (guideStep.isLast) finishGuide() else guideIndex++
@@ -145,28 +165,56 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
                     WmActionButton("丢弃草稿", R.drawable.ic_ui_delete, { discard = true }, enabled = !busy)
                 }
             })
-            if (hasSelection) {
-                // One strip keeps the preview usable in short landscape windows and with large fonts.
+            if (!state.resumePrompt && state.photoPaths.isNotEmpty()) {
+                // Keep the preview steady when a long press selects a photo or a move completes.
                 Row(
-                    Modifier.fillMaxWidth().background(WmTheme.colors.surfaceRaised)
+                    Modifier.fillMaxWidth().height(48.dp).guideTarget(CollageGuideStep.EDIT)
+                        .background(WmTheme.colors.surfaceRaised)
                         .horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    WmActionButton("替换", R.drawable.ic_ui_replace, { pick(selectedIndex) }, enabled = !busy)
-                    WmActionButton("旋转 90°", R.drawable.ic_ui_rotate,
-                        { selectedPath?.let(viewModel::rotate) },
-                        enabled = !busy && result?.missing?.contains(selectedIndex) == false)
-                    WmActionButton("移除", R.drawable.ic_ui_delete,
-                        { viewModel.remove(selectedIndex) }, enabled = !busy)
+                    if (hasSelection) {
+                        WmActionButton("替换", R.drawable.ic_ui_replace, { pick(selectedIndex) }, enabled = !busy)
+                        WmActionButton("旋转 90°", R.drawable.ic_ui_rotate,
+                            { selectedPath?.let(viewModel::rotate) },
+                            enabled = !busy && result?.missing?.contains(selectedIndex) == false)
+                        WmActionButton("移除", R.drawable.ic_ui_delete,
+                            { viewModel.remove(selectedIndex) }, enabled = !busy)
+                    } else {
+                        val hint = when {
+                            result?.missing?.isNotEmpty() == true -> "有照片缺失，可长按后替换"
+                            state.photoPaths.size == 1 -> "再添加一张即可保存"
+                            else -> "长按松手选中 · 长按后拖动排序"
+                        }
+                        Text(hint, style = WmTypography.bodySmall, maxLines = 1)
+                    }
+                    undoOrder?.takeIf { it.after == state.photoPaths }?.let { undo ->
+                        WmActionButton("撤销排序", R.drawable.ic_ui_undo, {
+                            pendingDrop = null
+                            viewModel.undoOrder(undo)
+                            undoOrder = null
+                        }, enabled = !busy)
+                    }
                 }
             }
             Box(Modifier.fillMaxWidth().weight(1f).onSizeChanged {
+                if (workspaceSize != IntSize.Zero && workspaceSize != it) pendingDrop = null
+                workspaceSize = it
                 if (it.width > 0) previewWidth = ((it.width + 63) / 64 * 64).coerceAtMost(1800)
             }) {
                 if (visiblePreview != null) {
-                    val displayedPaths = if (result != null) state.photoPaths else emptyList()
-                    CollageWorkspace(visiblePreview, displayedPaths, selectedPath, !busy && result != null,
-                        onSelect = viewModel::select, onMove = viewModel::movePhoto,
+                    val (displayedPaths, displayedResult) = visiblePreview
+                    CollageWorkspace(displayedResult, displayedPaths, selectedPath,
+                        enabled = !busy && result != null && guideStep == null && activeSheet == null && !discard,
+                        onSelect = viewModel::select,
+                        onMove = { drop ->
+                            viewModel.movePhoto(drop.source, drop.target)?.let { order ->
+                                pendingDrop = drop to order
+                                undoOrder = order
+                            }
+                        },
+                        pendingDrop = shownDrop,
                         modifier = Modifier.fillMaxSize())
                     if (currentPreview?.isFailure == true) {
                         Column(
@@ -200,16 +248,6 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
                         }
                     }
                 }
-            }
-            if (!state.resumePrompt && state.photoPaths.isNotEmpty()) {
-                val hint = when {
-                    result?.missing?.isNotEmpty() == true -> "有照片缺失，可长按后替换"
-                    selectedIndex >= 0 -> "已选第 ${selectedIndex + 1} 张 · 长按后拖动可排序"
-                    state.photoPaths.size == 1 -> "再添加一张即可保存"
-                    else -> "长按松手选中 · 长按后拖动排序"
-                }
-                Text(hint, style = WmTypography.bodySmall, maxLines = 1,
-                    modifier = Modifier.padding(start = 12.dp, top = 4.dp).guideTarget(CollageGuideStep.EDIT))
             }
             Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
                 (state.error ?: message)?.let { Text(it, color = WmTheme.colors.error, maxLines = 2) }

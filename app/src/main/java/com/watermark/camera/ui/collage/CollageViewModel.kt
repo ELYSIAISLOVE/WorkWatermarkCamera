@@ -169,11 +169,19 @@ class CollageViewModel @Inject constructor(
         val index = _uiState.value.photoPaths.indexOf(path)
         if (index >= 0) move(index, by)
     }
-    fun movePhoto(sourcePath: String, targetPath: String) {
+    internal fun movePhoto(sourcePath: String, targetPath: String): CollageOrderUndo? {
+        val state = _uiState.value
+        if (state.isGenerating || state.isImporting || state.resumePrompt) return null
+        val reordered = moveCollagePhoto(state.photoPaths, sourcePath, targetPath)
+        if (reordered == state.photoPaths) return null
+        edit { it.copy(photoPaths = reordered, selectedPath = sourcePath) }
+        return CollageOrderUndo(state.photoPaths, reordered)
+    }
+    internal fun undoOrder(undo: CollageOrderUndo) {
         val state = _uiState.value
         if (state.isGenerating || state.isImporting || state.resumePrompt) return
-        val reordered = moveCollagePhoto(state.photoPaths, sourcePath, targetPath)
-        if (reordered != state.photoPaths) edit { it.copy(photoPaths = reordered) }
+        val prior = undo.restore(state.photoPaths) ?: return
+        edit { it.copy(photoPaths = prior) }
     }
     fun move(index: Int, by: Int) {
         val photos = _uiState.value.photoPaths

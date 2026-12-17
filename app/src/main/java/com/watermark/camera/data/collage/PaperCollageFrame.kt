@@ -6,42 +6,33 @@ import android.graphics.Path
 import android.graphics.Shader
 import android.graphics.Paint
 import android.graphics.Typeface
-import kotlin.random.Random
+import com.watermark.camera.data.material.StationeryMaterial
 
 /** Native decoration stays in the frame; never clips photo pixels or requires network assets. */
 internal fun drawPaperCollageFrame(
     canvas: Canvas,
     paint: Paint,
     frame: CollageFrame,
-    heading: CollageHeading,
-    details: List<String>,
-    date: String,
+    heading: CollageHeadingLayout,
     width: Float,
     total: Float,
     pad: Float,
-    header: Float,
-    photoCount: Int,
     corner: Float,
 ) {
     val notebook = frame == CollageFrame.SPIRAL_NOTEBOOK
     val blue = frame == CollageFrame.BLUE_DOCUMENT
     val ink = when (frame) {
-        CollageFrame.BLUE_DOCUMENT -> 0xFF20528E.toInt()
-        CollageFrame.SPIRAL_NOTEBOOK -> 0xFF375D6B.toInt()
-        else -> 0xFF504932.toInt()
-    }
-    val paper = when (frame) {
-        CollageFrame.BLUE_DOCUMENT -> 0xFFFFFEFA.toInt()
-        CollageFrame.SPIRAL_NOTEBOOK -> 0xFFFAF7EA.toInt()
-        else -> 0xFFF4EBD7.toInt()
+        CollageFrame.BLUE_DOCUMENT -> StationeryMaterial.blueInk
+        CollageFrame.SPIRAL_NOTEBOOK -> 0xFF365760.toInt()
+        else -> 0xFF544735.toInt()
     }
     val muted = when {
-        blue -> 0xFF7792AD.toInt()
+        blue -> 0xFFB6C4D4.toInt()
         notebook -> 0xFFB5C8CA.toInt()
-        else -> 0xFFA99B7A.toInt()
+        else -> 0xFFD4C2A3.toInt()
     }
     val radius = corner.coerceIn(0f, 24f) * 2f
-    val floor = total - 62f
+    val floor = total - 58f
     fun rule(y: Float, color: Int = muted, thick: Float = 2f) {
         paint.color = color
         paint.strokeWidth = thick
@@ -52,70 +43,70 @@ internal fun drawPaperCollageFrame(
         paint.color = ink
         paint.textSize = size
         paint.textAlign = align
-        paint.typeface = if (bold) Typeface.create("serif", Typeface.BOLD) else Typeface.DEFAULT
-        canvas.drawText(ellipsize(line, width - 2f * pad - 16f, paint), x, y, paint)
+        paint.typeface = if (bold) collageHeadingTypeface(frame) else Typeface.DEFAULT
+        canvas.drawText(line, x, y, paint)
         paint.textAlign = Paint.Align.LEFT
     }
-    paint.color = paper
+    paint.color = -1
     if (notebook) {
-        drawSpiralMaterial(canvas, paint, width, total, pad, header, radius)
+        drawSpiralMaterial(canvas, paint, width, total, pad, heading.height, radius)
     } else {
-        paint.shader = if (blue) LinearGradient(0f, 0f, width, 470f,
-            0xFFF2F5FA.toInt(), 0xFFFFFEFA.toInt(), Shader.TileMode.CLAMP)
-        else LinearGradient(0f, 0f, width, 470f,
-            intArrayOf(0xFFF0DFC1.toInt(), 0xFFFAF3E3.toInt(), 0xFFEDE0C4.toInt()),
-            floatArrayOf(0f, .64f, 1f), Shader.TileMode.CLAMP)
+        paint.shader = if (blue) StationeryMaterial.bluePaper(width, 465f)
+        else LinearGradient(0f, 0f, width, 465f,
+            intArrayOf(0xFFF2E4CB.toInt(), 0xFFFBF5E9.toInt(), 0xFFF3E9D4.toInt()),
+            floatArrayOf(0f, .60f, 1f), Shader.TileMode.CLAMP)
         canvas.drawRoundRect(0f, 0f, width, total, radius, radius, paint)
         paint.shader = null
         if (!blue) {
-            // Fixed faint fibers around the frame for an understated paper effect.
-            val grain = Random(1974)
-            paint.color = 0x239A865A
-            paint.strokeWidth = 1f
-            repeat(620) {
-                val x = 18f + grain.nextFloat() * (width - 44f)
-                val y = if (it % 5 == 0) total - 68f + grain.nextFloat() * 58f
-                    else 18f + grain.nextFloat() * (pad + header - 38f)
-                canvas.drawLine(x, y, x + 2f + grain.nextFloat() * 6f, y + 1f, paint)
+            // One cached grain tile uses three draws instead of regenerating hundreds of
+            // fibres on every preview; keep the writing zone smoother than the margins.
+            val saved = canvas.save()
+            val outline = Path().apply {
+                addRoundRect(0f, 0f, width, total, radius, radius, Path.Direction.CW)
             }
+            canvas.clipPath(outline)
+            paint.shader = StationeryMaterial.warmPaper(stamp = false, scale = 1.65f)
+            paint.alpha = 146
+            canvas.drawRect(0f, 0f, width, 203f, paint)
+            canvas.drawRect(0f, total - 70f, width, total, paint)
+            paint.alpha = 75
+            canvas.drawRect(0f, 203f, width, pad + heading.height - 8f, paint)
+            paint.shader = null
+            paint.alpha = 255
+            canvas.restoreToCount(saved)
             paint.color = muted
             paint.strokeWidth = 2f
             paint.style = Paint.Style.STROKE
             canvas.drawRect(pad / 2f, 31f, width - pad / 2f, total - 33f, paint)
             paint.style = Paint.Style.FILL
-        }
-    }
-    val title = heading.title.ifBlank {
-        when {
-            blue -> "现场巡检报告"
-            notebook -> "现场手记"
-            else -> "巡检记录"
+        } else {
+            rule(36f, 0xFFFEFFFF.toInt(), 2f)
         }
     }
     when {
         blue -> {
-            rule(62f, ink, 6f); rule(74f, ink, 2f)
-            text(title, width / 2f, 164f, 78f, true, Paint.Align.CENTER)
-            rule(194f, ink, 3f); rule(203f, ink, 2f)
+            rule(62f, ink, 6f)
+            rule(75f, ink, 3f)
+            text(heading.title, width / 2f, 164f, heading.titleSize, true, Paint.Align.CENTER)
+            rule(194f, ink, 4f)
+            rule(205f, ink, 2f)
         }
         notebook -> {
-            text(title, pad + 9f, 165f, 67f, true)
+            text(heading.title, pad, 165f, heading.titleSize, true)
             rule(203f, ink, 2f)
         }
         else -> {
-            text(title, width / 2f, 163f, 70f, true, Paint.Align.CENTER)
+            text(heading.title, width / 2f, 163f, heading.titleSize, true, Paint.Align.CENTER)
             rule(203f)
         }
     }
-    text(date, pad + 8f, 250f, 34f)
-    rule(269f)
-    details.forEachIndexed { i, line ->
-        text(line, pad + 8f, 309f + i * 48f, 34f)
-        rule(319f + i * 48f)
+    heading.lines.forEachIndexed { i, line ->
+        val y = 250f + i * heading.lineHeight
+        text(line, pad, y, heading.lineSize)
+        rule(y + 16f)
     }
     rule(floor, if (blue) ink else muted, if (blue) 4f else 2f)
-    text("巡检影像 · $photoCount 张照片", pad + 8f, floor + 37f, 30f)
-    if (blue) rule(total - 17f, ink, 2f)
+    if (blue) rule(floor + 10f, ink, 2f)
     paint.style = Paint.Style.FILL
     paint.textAlign = Paint.Align.LEFT
 }
@@ -123,8 +114,8 @@ internal fun drawPaperCollageFrame(
 private fun drawSpiralMaterial(canvas: Canvas, p: Paint, w: Float, h: Float, inset: Float, header: Float, radius: Float) {
     val rounded = radius.coerceAtLeast(12f)
     val faceBottom = h - 21f
-    p.color = 0x22655132
-    canvas.drawRoundRect(7f, 35f, w - 2f, h - 3f, rounded, rounded, p)
+    p.color = 0x14655132
+    canvas.drawRoundRect(5f, 37f, w - 2f, h - 3f, rounded, rounded, p)
     for (page in 0..3) {
         val dx = 6f - page * 1.2f
         val bottom = h - 6f - page * 4f
@@ -157,25 +148,29 @@ private fun drawSpiralMaterial(canvas: Canvas, p: Paint, w: Float, h: Float, ins
         moveTo(-11f, 49f); cubicTo(-19f, 39f, -20f, 9f, -8f, 5f)
         cubicTo(3f, 0f, 17f, 7f, 16f, 23f); cubicTo(17f, 35f, 13f, 47f, 7f, 52f)
     }
-    val metal = LinearGradient(0f, 4f, 0f, 53f,
-        intArrayOf(0xFFF3F6F7.toInt(), 0xFF939FA3.toInt(), 0xFF34454E.toInt(), 0xFFE0E8E9.toInt(), 0xFF46565E.toInt()),
-        floatArrayOf(0f, .2f, .49f, .69f, 1f), Shader.TileMode.CLAMP)
+    val metal = LinearGradient(-15f, 5f, 15f, 53f,
+        intArrayOf(0xFFF0F4F5.toInt(), 0xFFADB9BE.toInt(), 0xFF43545E.toInt()),
+        floatArrayOf(0f, .47f, 1f), Shader.TileMode.CLAMP)
     val cap = p.strokeCap
     p.strokeCap = Paint.Cap.ROUND
     repeat(8) { i ->
         val x = inset + (i + .5f) * (w - 2f * inset) / 8f
         val saved = canvas.save()
         canvas.translate(x, 0f)
-        p.color = 0xFFDBC8A5.toInt(); canvas.drawOval(-20f, 40f, 21f, 65f, p)
-        p.color = 0xFF62523D.toInt(); canvas.drawOval(-16f, 42f, 17f, 60f, p)
-        p.color = 0xFF3E372D.toInt(); canvas.drawOval(-13f, 44f, 15f, 54f, p)
+        p.color = 0x36A18B65; canvas.drawOval(-18f, 44f, 20f, 65f, p)
+        p.color = 0xFFFFF3D6.toInt(); canvas.drawOval(-18f, 42f, 18f, 62f, p)
+        p.color = 0xFF786951.toInt(); canvas.drawOval(-15f, 41f, 15f, 57f, p)
+        p.color = 0xFF4F4639.toInt(); canvas.drawOval(-12f, 42f, 13f, 52f, p)
         p.style = Paint.Style.STROKE
-        p.strokeWidth = 15f; p.color = 0x3B2B241A
-        val shadow = canvas.save()
-        canvas.translate(3f, 5f); canvas.drawPath(hook, p); canvas.restoreToCount(shadow)
-        p.strokeWidth = 11f; p.color = 0xFF35454D.toInt(); canvas.drawPath(hook, p)
-        p.strokeWidth = 8f; p.color = -1; p.shader = metal; canvas.drawPath(hook, p)
+        p.strokeWidth = 11f; p.color = 0xFF4B5C65.toInt(); canvas.drawPath(hook, p)
+        p.strokeWidth = 7.2f; p.color = -1; p.shader = metal; canvas.drawPath(hook, p)
         p.shader = null
+        p.strokeWidth = 2f
+        p.color = 0xAFF7FCFF.toInt()
+        val reflection = canvas.save()
+        canvas.translate(-1.5f, -1.6f)
+        canvas.drawPath(hook, p)
+        canvas.restoreToCount(reflection)
         p.style = Paint.Style.FILL
         canvas.restoreToCount(saved)
     }

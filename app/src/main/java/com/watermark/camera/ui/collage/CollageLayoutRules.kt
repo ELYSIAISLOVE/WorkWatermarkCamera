@@ -41,3 +41,19 @@ internal fun collageDragGhostTop(fingerY: Float, ghostHeight: Float, viewportHei
     val top = if (above >= 0f) above else fingerY + gap
     return top.coerceIn(0f, (viewportHeight - ghostHeight).coerceAtLeast(0f))
 }
+
+/** Smooth acceleration from a stationary edge boundary to the scroll speed cap. */
+internal fun smoothCollageEdgeFactor(y: Float, height: Float, edge: Float): Float {
+    val t = collageDragEdgeFactor(y, height, edge)
+    val magnitude = kotlin.math.abs(t)
+    return if (t < 0f) -magnitude * magnitude * (3f - 2f * magnitude)
+    else magnitude * magnitude * (3f - 2f * magnitude)
+}
+
+/** The spacer above the finger is preferred; don't switch sides on every near-edge sample. */
+internal fun collageGhostAbove(available: Float, wasAbove: Boolean, hysteresis: Float): Boolean =
+    if (wasAbove) available >= -hysteresis else available >= hysteresis
+
+internal data class CollageOrderUndo(val before: List<String>, val after: List<String>) {
+    fun restore(current: List<String>): List<String>? = before.takeIf { current == after }
+}

@@ -1,6 +1,10 @@
 package com.watermark.camera.ui.viewer
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Build
+import android.util.Size
 import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -108,11 +112,53 @@ class PhotoViewerViewModel @Inject constructor(
         return copy(hasPrevious = index > 0, hasNext = index >= 0 && index < browserOrder.lastIndex)
     }
 
-    fun move(fromUri: String, step: Int) {
+    /** Only the indicated neighbor, and only a small image. Do not stage a whole content:// file. */
+    internal suspend fun peekThumbnail(fromUri: String, step: Int): Bitmap? {
+        if (_uiState.value.uri != fromUri) return null
+        val adjacent = adjacentViewerUri(browserOrder, fromUri, step) ?: return null
+        return withContext(Dispatchers.IO) {
+            try {
+                val parsed = Uri.parse(adjacent)
+                if (parsed.scheme == "content" && Build.VERSION.SDK_INT >= 29) {
+                    appContext.contentResolver.loadThumbnail(parsed, Size(256, 256), null)
+                } else {
+                    val path = databaseRepository.getPhotoByUri(adjacent)?.filePath?.takeIf { it.isNotBlank() }
+                        ?: when (parsed.scheme) {
+                            "file" -> parsed.path
+                            null -> adjacent
+                            else -> null
+                        }
+                    path?.let(::decodePeekFile)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null  // Showing the full next page is independent of its preview.
+            } catch (_: OutOfMemoryError) {
+                null
+            }
+        }
+    }
+
+    private fun decodePeekFile(path: String): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        val longSide = maxOf(bounds.outWidth, bounds.outHeight)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (longSide.toLong() > 256L * sample) sample *= 2
+        return BitmapFactory.decodeFile(path, BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.RGB_565
+        })
+    }
+
+    fun move(fromUri: String, step: Int): Boolean {
         val current = _uiState.value
-        if (current.uri != fromUri || current.isDeleting) return
-        val next = adjacentViewerUri(browserOrder, current.uri, step) ?: return
+        if (current.uri != fromUri || current.isDeleting) return false
+        val next = adjacentViewerUri(browserOrder, current.uri, step) ?: return false
         loadPhoto(next, step)
+        return true
     }
 
     private fun loadPhoto(uri: String, pageStep: Int = 0) {

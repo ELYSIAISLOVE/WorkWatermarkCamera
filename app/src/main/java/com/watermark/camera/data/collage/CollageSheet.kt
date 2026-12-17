@@ -11,6 +11,8 @@ import android.graphics.Shader
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import android.text.TextPaint
+import android.text.TextUtils
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
@@ -59,19 +61,8 @@ internal suspend fun renderCollageSheet(
     val width = 1440f
     val pad = if (frame == CollageFrame.PLAIN) 0f else if (frame.isPaperStyle) 52f else 36f
     val gap = (spacing.takeIf(Float::isFinite) ?: 4f).coerceIn(0f, 24f) * 3f
-    val date = safeHeading.date.takeIf { it.isNotBlank() }?.let { "汇报日期  $it" }.orEmpty()
-    val details = if (frame == CollageFrame.DAILY) {
-        listOf(safeHeading.project, safeHeading.note).filter { it.isNotBlank() }
-            .joinToString(" · ").takeIf { it.isNotBlank() }?.let(::listOf) ?: emptyList()
-    } else listOfNotNull(
-        safeHeading.project.takeIf { it.isNotBlank() }?.let { "项目  $it" },
-        safeHeading.note.takeIf { it.isNotBlank() }?.let { "备注  $it" },
-    )
-    val header = when {
-        frame == CollageFrame.PLAIN -> 0f
-        frame.isPaperStyle -> 234f + details.size * 48f
-        else -> 98f + details.size * 52f
-    }
+    val photoHeader = layoutCollageHeading(frame, safeHeading, sources.size, width, pad)
+    val header = photoHeader.height
     val layout = if (template == CollageTemplate.Dense) {
         denseCollageGeometry(photos, width, pad, gap, header)
     } else collageSheetGeometry(photos, cols, long, width, pad, gap, header,
@@ -85,8 +76,8 @@ internal suspend fun renderCollageSheet(
         canvas.scale(scale, scale)
         canvas.drawColor(Color.WHITE)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        drawCollageDecoration(canvas, paint, frame, safeHeading, details, date, width, total,
-            pad, header, sources.size, corner.takeIf(Float::isFinite) ?: 0f)
+        drawCollageDecoration(canvas, paint, frame, photoHeader, width, total,
+            pad, corner.takeIf(Float::isFinite) ?: 0f)
         val normalized = if (preview) mutableListOf<SheetSlot>() else null
         sources.forEachIndexed { index, source ->
             currentCoroutineContext().ensureActive()
@@ -128,45 +119,119 @@ internal suspend fun renderCollageSheet(
     }
 }
 
+internal data class CollageHeadingLayout(
+    val title: String,
+    val titleSize: Float,
+    val lines: List<String>,
+    val height: Float,
+    val lineSize: Float,
+    val lineHeight: Float,
+)
+
+internal fun collageHeadingTypeface(frame: CollageFrame): Typeface =
+    if (frame.isPaperStyle) Typeface.create("serif", Typeface.BOLD) else Typeface.DEFAULT_BOLD
+
+/** Match native draw widths, then reserve exactly the rows drawn by preview/export and cards. */
+internal fun layoutCollageHeading(
+    frame: CollageFrame, heading: CollageHeading, photoCount: Int, width: Float, pad: Float,
+): CollageHeadingLayout {
+    if (frame == CollageFrame.PLAIN) return CollageHeadingLayout("", 0f, emptyList(), 0f, 0f, 0f)
+    val available = (width - 2f * pad).coerceAtLeast(1f)
+    val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    paint.typeface = collageHeadingTypeface(frame)
+    val title = heading.title.ifBlank {
+        when (frame) {
+            CollageFrame.PAPER_CHECKLIST -> "巡检记录"
+            CollageFrame.BLUE_DOCUMENT -> "现场巡检报告"
+            CollageFrame.SPIRAL_NOTEBOOK -> "现场手记"
+            else -> frame.label
+        }
+    }
+    val baseTitleSize = when (frame) {
+        CollageFrame.BLUE_DOCUMENT -> 78f
+        CollageFrame.PAPER_CHECKLIST -> 70f
+        CollageFrame.SPIRAL_NOTEBOOK -> 67f
+        else -> 61f
+    }
+    paint.textSize = baseTitleSize
+    val titleWidth = paint.measureText(title).coerceAtLeast(1f)
+    val titleSize = (baseTitleSize * (available / titleWidth).coerceAtMost(1f)).coerceAtLeast(40f)
+    paint.textSize = titleSize
+    val measuredTitle = TextUtils.ellipsize(title, paint, available, TextUtils.TruncateAt.END).toString()
+    val lineSize = if (frame.isPaperStyle) 34f else 37f
+    val lineHeight = if (frame.isPaperStyle) 48f else 50f
+    paint.typeface = Typeface.DEFAULT
+    paint.textSize = lineSize
+
+    val lines = mutableListOf<String>()
+    fun add(label: String, value: String) {
+        val initial = value.trim().takeIf(String::isNotEmpty) ?: return
+        val full = "$label  $initial"
+        if (paint.measureText(full) <= available) {
+            lines += full
+            return
+        }
+        // Wrap only the user value; continuation is aligned with the same grid inset.
+        // A proper character boundary avoids cutting UTF-16 emoji/combining clusters.
+        val prefix = "$label  "
+        val maxChars = paint.breakText(initial, true, (available - paint.measureText(prefix)).coerceAtLeast(0f), null)
+        val boundaries = java.text.BreakIterator.getCharacterInstance().apply { setText(initial) }
+        val cut = if (maxChars == initial.length || boundaries.isBoundary(maxChars)) maxChars else boundaries.preceding(maxChars)
+        if (cut <= 0) {
+            lines += TextUtils.ellipsize(full, paint, available, TextUtils.TruncateAt.END).toString()
+            return
+        }
+        lines += prefix + initial.substring(0, cut).trimEnd()
+        initial.substring(cut).trimStart().takeIf(String::isNotEmpty)?.let {
+            lines += TextUtils.ellipsize(it, paint, available, TextUtils.TruncateAt.END).toString()
+        }
+    }
+    add("项目", heading.project)
+    val count = "$photoCount 张照片"
+    val meta = if (heading.date.isBlank()) count else "汇报日期  ${heading.date} · $count"
+    lines += TextUtils.ellipsize(meta, paint, available, TextUtils.TruncateAt.END).toString()
+    add("备注", heading.note)
+    val base = if (frame.isPaperStyle) 186f else 98f
+    return CollageHeadingLayout(measuredTitle, titleSize, lines, base + lineHeight * lines.size,
+        lineSize, lineHeight)
+}
+
 private fun drawCollageDecoration(
-    canvas: Canvas, paint: Paint, frame: CollageFrame, heading: CollageHeading, details: List<String>,
-    date: String, width: Float, total: Float, pad: Float, header: Float, photoCount: Int, corner: Float,
+    canvas: Canvas, paint: Paint, frame: CollageFrame, heading: CollageHeadingLayout,
+    width: Float, total: Float, pad: Float, corner: Float,
 ) {
     if (frame.isPaperStyle) {
-        drawPaperCollageFrame(canvas, paint, frame, heading, details, date, width, total, pad, header, photoCount, corner)
+        drawPaperCollageFrame(canvas, paint, frame, heading, width, total, pad, corner)
     } else if (frame != CollageFrame.PLAIN) {
         // Only the outer background is rounded. No photo rectangle is clipped.
         val radius = corner.coerceIn(0f, 24f) * 2f
-        paint.color = if (frame == CollageFrame.FORMAL) 0xFFEDF2EF.toInt() else 0xFFF7F8F4.toInt()
-        paint.shader = LinearGradient(0f, 0f, width, 240f, paint.color,
-            if (frame == CollageFrame.FORMAL) 0xFFF8FBF8.toInt() else 0xFFFFFEF8.toInt(), Shader.TileMode.CLAMP)
+        val formal = frame == CollageFrame.FORMAL
+        paint.color = Color.WHITE
+        paint.shader = LinearGradient(0f, 0f, width, 240f,
+            if (formal) 0xFFF0F3F1.toInt() else 0xFFF4F2EB.toInt(),
+            if (formal) 0xFFFBFCFB.toInt() else 0xFFFFFEFA.toInt(), Shader.TileMode.CLAMP)
         canvas.drawRoundRect(0f, 0f, width, total, radius, radius, paint)
         paint.shader = null
-        val formal = frame == CollageFrame.FORMAL
         if (formal) {
-            paint.color = 0xFF183831.toInt()
+            paint.color = Color.WHITE
             paint.shader = LinearGradient(0f, 0f, width, 190f,
-                0xFF183831.toInt(), 0xFF35534A.toInt(), Shader.TileMode.CLAMP)
+                0xFF193B34.toInt(), 0xFF315249.toInt(), Shader.TileMode.CLAMP)
             canvas.drawRoundRect(0f, 0f, width, pad + 85f, radius, radius, paint)
             canvas.drawRect(0f, pad + 58f, width, pad + 85f, paint)
             paint.shader = null
         }
-        val titleColor = if (formal) Color.WHITE else 0xFF1D2A2A.toInt()
-        paint.color = titleColor
-        paint.textSize = 36f
-        paint.typeface = Typeface.DEFAULT
-        val dateWidth = paint.measureText(date)
-        if (date.isNotEmpty()) canvas.drawText(date, width - pad - dateWidth, pad + 58f, paint)
-        paint.textSize = 61f
-        paint.typeface = Typeface.DEFAULT_BOLD
-        val titleWidth = width - pad * 2f - if (date.isBlank()) 0f else dateWidth + 28f
-        canvas.drawText(ellipsize(heading.title.ifBlank { frame.label }, titleWidth, paint), pad, pad + 58f, paint)
+        paint.color = if (formal) Color.WHITE else 0xFF29332F.toInt()
+        paint.textSize = heading.titleSize
+        paint.typeface = collageHeadingTypeface(frame)
+        canvas.drawText(heading.title, pad, pad + 58f, paint)
+        paint.color = if (formal) 0x7386968D else 0x8FCDC9BC.toInt()
+        paint.strokeWidth = 2f
+        canvas.drawLine(pad, pad + 85f, width - pad, pad + 85f, paint)
         paint.color = 0xFF344746.toInt()
-        paint.textSize = 39f
+        paint.textSize = heading.lineSize
         paint.typeface = Typeface.DEFAULT
-        val detailStart = pad + if (formal) 125f else 103f
-        details.forEachIndexed { i, line ->
-            canvas.drawText(ellipsize(line, width - 2 * pad, paint), pad, detailStart + i * 52f, paint)
+        heading.lines.forEachIndexed { i, line ->
+            canvas.drawText(line, pad, pad + 121f + i * heading.lineHeight, paint)
         }
     }
 }
@@ -176,15 +241,15 @@ internal fun drawCollageFrameThumbnail(canvas: Canvas, width: Float, height: Flo
     if (width <= 0 || height <= 0) return
     val virtualW = 1440f
     val virtualH = 770f
-    val pad = if (frame.isPaperStyle) 52f else 36f
-    val header = if (frame.isPaperStyle) 234f else if (frame == CollageFrame.PLAIN) 0f else 110f
+    val pad = if (frame == CollageFrame.PLAIN) 0f else if (frame.isPaperStyle) 52f else 36f
+    val heading = layoutCollageHeading(frame, CollageHeading(), 2, virtualW, pad)
+    val header = heading.height
     val p = Paint(Paint.ANTI_ALIAS_FLAG)
     val s = canvas.save()
     canvas.scale(width / virtualW, height / virtualH)
     p.color = Color.WHITE
     canvas.drawRect(0f, 0f, virtualW, virtualH, p)
-    drawCollageDecoration(canvas, p, frame, CollageHeading(), emptyList(), "",
-        virtualW, virtualH, pad, header, 2, 8f)
+    drawCollageDecoration(canvas, p, frame, heading, virtualW, virtualH, pad, 8f)
     val top = pad + header
     val bottom = virtualH - (if (frame.isPaperStyle) 88f else pad)
     val gap = 18f
