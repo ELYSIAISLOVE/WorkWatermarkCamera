@@ -80,6 +80,10 @@ internal fun rememberWmBackMotion(
     preview: Boolean = true,
     onBack: () -> Unit,
 ): Modifier {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        BackHandler(enabled = enabled, onBack = onBack)
+        return Modifier
+    }
     val short = WmTheme.motion.short
     val imeUp = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val predictive = supportsWmBackProgress(Build.VERSION.SDK_INT, short)
@@ -91,7 +95,9 @@ internal fun rememberWmBackMotion(
     var drag by remember { mutableFloatStateOf(0f) }
     val returnMotion = remember { BackSettling() }
 
-    BackHandler(enabled = enabled && !predictive, onBack = actualBack)
+    // Read the refreshed callback only on a committed gesture. Reading it while
+    // composing would re-invalidate this scope whenever a caller recreates a lambda.
+    BackHandler(enabled = enabled && !predictive, onBack = onBack)
     PredictiveBackHandler(enabled = enabled && predictive) { events ->
         returnMotion.job?.cancelAndJoin()
         drag = 0f
