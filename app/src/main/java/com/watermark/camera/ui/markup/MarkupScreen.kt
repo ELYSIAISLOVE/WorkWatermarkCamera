@@ -1,6 +1,6 @@
 package com.watermark.camera.ui.markup
 
-import androidx.activity.compose.BackHandler
+import com.watermark.camera.ui.design.motion.rememberWmBackMotion
 import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -83,7 +83,10 @@ internal fun MarkupScreen(
         if (state.strokes.isEmpty() || state.savedUri != null) onBack() else discard = true
     }
 
-    BackHandler { exit() }
+    val backMotion = rememberWmBackMotion(
+        preview = !state.saving && !discard && state.strokes.isEmpty() && state.savedUri == null,
+        onBack = ::exit,
+    )
     if (discard) AlertDialog(
         onDismissRequest = { discard = false },
         title = { Text("放弃这次标注？") },
@@ -104,7 +107,7 @@ internal fun MarkupScreen(
         )
     }
 
-    Column(Modifier.fillMaxSize().background(theme.bg).systemBarsPadding()) {
+    Column(Modifier.fillMaxSize().then(backMotion).background(theme.bg).systemBarsPadding()) {
         WmTopBar(
             title = "照片标注",
             subtitle = "另存副本，不覆盖原照",

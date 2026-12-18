@@ -193,10 +193,7 @@ class CollageViewModel @Inject constructor(
         if (path == null || path in state.photoPaths) state.copy(selectedPath = path) else state
     }
     fun rotate(path: String) = edit { state ->
-        if (path !in state.photoPaths) state else {
-            val turn = ((state.turns[path] ?: 0) + 1) % 4
-            state.copy(turns = if (turn == 0) state.turns - path else state.turns + (path to turn))
-        }
+        if (path !in state.photoPaths) state else state.copy(turns = nextCollageQuarterTurn(state.turns, path))
     }
     fun setTemplate(template: CollageTemplate) = edit { if (template.fitsPhotoCount(it.photoPaths.size)) it.copy(template = template) else it }
     fun setFrame(frame: CollageFrame) = edit {

@@ -28,6 +28,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -42,6 +44,7 @@ import com.watermark.camera.ui.design.WmTheme
 import com.watermark.camera.ui.design.components.drawPhotoSelectionMarker
 import com.watermark.camera.ui.design.motion.rememberWmMotionSpecs
 import com.watermark.camera.util.Haptics
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 internal data class CollageDropFeedback(
@@ -60,11 +63,18 @@ internal fun CollageWorkspace(
     onMove: (CollageDropFeedback) -> Unit,
     pendingDrop: CollageDropFeedback? = null,
     animateGrid: Boolean = false,
+    fixedCellGeometry: Boolean = false,
+    photoTurn: CollagePhotoTurn? = null,
+    onPhotoTurnFinished: (CollagePhotoTurn) -> Unit = {},
+    headerTurn: CollageHeaderTurn? = null,
+    onHeaderTurnFinished: (CollageHeaderTurn) -> Unit = {},
     onDropAnimationFinished: (CollageDropFeedback) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val scroll = rememberScrollState()
     val finishDrop by rememberUpdatedState(onDropAnimationFinished)
+    val finishPhotoTurn by rememberUpdatedState(onPhotoTurnFinished)
+    val finishHeaderTurn by rememberUpdatedState(onHeaderTurnFinished)
     val select by rememberUpdatedState(onSelect)
     val move by rememberUpdatedState(onMove)
     var source by remember(result, enabled) { mutableIntStateOf(-1) }
@@ -89,8 +99,29 @@ internal fun CollageWorkspace(
         else settleAnimation.snapTo(1f)
         finishDrop(drop)
     }
+    val photoAnimation = remember(photoTurn) { Animatable(0f) }
+    LaunchedEffect(photoTurn, motion.medium) {
+        val turn = photoTurn ?: return@LaunchedEffect
+        if (motion.medium > 0) photoAnimation.animateTo(1f, tween(motion.medium, easing = DragMotionEasing))
+        else photoAnimation.snapTo(1f)
+        finishPhotoTurn(turn)
+    }
+    val headerAnimation = remember(headerTurn) { Animatable(0f) }
+    LaunchedEffect(headerTurn, motion.short) {
+        val turn = headerTurn ?: return@LaunchedEffect
+        if (motion.short > 0) headerAnimation.animateTo(1f, tween(motion.short, easing = FastOutSlowInEasing))
+        else headerAnimation.snapTo(1f)
+        finishHeaderTurn(turn)
+    }
     val image = remember(result.bitmap) { result.bitmap.asImageBitmap() }
-    val grid = animateGrid && remember(result) { canAnimateGridReorder(result.slots, result.missing) }
+    val oldHeaderImage = remember(headerTurn) {
+        headerTurn?.takeUnless { it.removingHeader }?.previous?.bitmap?.asImageBitmap()
+    }
+    val rotatingSlot = photoTurn?.path?.let(paths::indexOf)?.takeIf { it >= 0 && it !in result.missing }
+        ?.let(result.slots::getOrNull)
+    val grid = animateGrid && result.slots.size == paths.size && remember(result, fixedCellGeometry) {
+        canAnimateGridReorder(result.slots, result.missing, fixedCellGeometry)
+    }
     val accent = WmTheme.colors.primary
     BoxWithConstraints(modifier.background(WmTheme.colors.surfaceVariant).clipToBounds()) {
         val ratio = image.width.toFloat() / image.height
@@ -230,10 +261,12 @@ internal fun CollageWorkspace(
         }
         val neighborOffsets = if (grid) paths.mapIndexed { index, path ->
             key(path) {
-                val from = result.slots.getOrNull(index)?.photo
-                val to = result.slots.getOrNull(animatedOrder.indexOf(path))?.photo
-                val delta = if (from != null && to != null)
-                    Offset((to.left - from.left) * widthPx, (to.top - from.top) * heightPx) else Offset.Zero
+                val from = result.slots.getOrNull(index)
+                val to = result.slots.getOrNull(animatedOrder.indexOf(path))
+                val delta = if (from != null && to != null) {
+                    val fitted = recenterCollageCrop(from, to)
+                    Offset((fitted.left - from.photo.left) * widthPx, (fitted.top - from.photo.top) * heightPx)
+                } else Offset.Zero
                 animateOffsetAsState(delta,
                     if (motion.medium > 0) tween(motion.medium, easing = DragMotionEasing) else snap(),
                     label = "collage neighbor")
@@ -271,7 +304,52 @@ internal fun CollageWorkspace(
                                 }
                             }
                         }
-                        if (!drawGrid) result.slots.getOrNull(selected?.let(paths::indexOf) ?: -1)?.let {
+                        headerTurn?.let { turn ->
+                            // A strip above the first real slot is the only allowed surface.
+                            // The new bitmap/slots are shown directly, so no double photos.
+                            val capacity = floor(size.height * collageHeaderCut(result.slots))
+                            if (capacity > 0f) {
+                                val mix = headerAnimation.value
+                                clipRect(bottom = capacity) {
+                                    if (turn.removingHeader) {
+                                        drawRect(Color(turn.paperColor).copy(alpha = mix), size = Size(size.width, capacity))
+                                    } else {
+                                        val old = oldHeaderImage
+                                        val alpha = 1f - mix
+                                        if (old == null || collageHeaderCut(turn.previous.slots) <= 0f) {
+                                            drawRect(Color(turn.paperColor).copy(alpha = alpha),
+                                                size = Size(size.width, capacity))
+                                        } else {
+                                            val oldHeight = size.width * old.height / old.width
+                                            val cut = minOf(collageHeaderCut(turn.previous.slots), capacity / oldHeight)
+                                            val end = floor(oldHeight * cut)
+                                            if (end > 0f) {
+                                                drawCollageCrop(old, CollageRect(0f, 0f, 1f, cut),
+                                                    CollageRect(0f, 0f, size.width, end), alpha)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (photoTurn != null && rotatingSlot != null) {
+                            fun local(rect: CollageRect) = CollageRect(rect.left * size.width,
+                                rect.top * size.height, rect.right * size.width, rect.bottom * size.height)
+                            val previousPhoto = local(rotatingSlot.photo)
+                            val ownCell = local(rotatingSlot.slot)
+                            val degrees = photoAnimation.value * 90f
+                            val destination = collageTurnRect(previousPhoto, ownCell, degrees)
+                            // Clear only the selected old crop. Per-frame math uses its own cell;
+                            // it never touches another photo, the paper header or the export.
+                            drawRect(Color(photoTurn.paperColor), Offset(previousPhoto.left, previousPhoto.top),
+                                Size(previousPhoto.width, previousPhoto.height))
+                            val pivot = Offset((destination.left + destination.right) / 2f,
+                                (destination.top + destination.bottom) / 2f)
+                            rotate(degrees = degrees, pivot = pivot) {
+                                drawCollageCrop(image, rotatingSlot.photo, destination)
+                            }
+                        }
+                        if (!drawGrid && rotatingSlot == null) result.slots.getOrNull(selected?.let(paths::indexOf) ?: -1)?.let {
                             outline(it.photo, 2.dp.toPx(), .9f)
                             val r = minOf(10.dp.toPx(), (it.photo.right - it.photo.left) * size.width / 4f,
                                 (it.photo.bottom - it.photo.top) * size.height / 4f)
@@ -306,9 +384,12 @@ internal fun CollageWorkspace(
                 if (drawGrid) {
                     val destination = when {
                         waiting?.lastGrip != null -> {
-                            val finalSlot = result.slots.getOrNull(pendingTarget)?.photo
-                            waiting.lastGrip.interpolate(
-                                finalSlot?.let { screenRect(it, scroll.value) } ?: waiting.lastGrip, settling)
+                            val from = result.slots.getOrNull(pendingSource)
+                            val finalSlot = result.slots.getOrNull(pendingTarget)
+                            val end = if (from != null && finalSlot != null) {
+                                screenRect(recenterCollageCrop(from, finalSlot), scroll.value)
+                            } else waiting.lastGrip
+                            waiting.lastGrip.interpolate(end, settling)
                         }
                         else -> gripRect(feedbackSource, finger, lift)
                     } ?: return@Canvas
@@ -362,7 +443,7 @@ internal fun CollageWorkspace(
 private val DragMotionEasing = CubicBezierEasing(.2f, 0f, 0f, 1f)
 
 private fun DrawScope.drawCollageCrop(
-    image: androidx.compose.ui.graphics.ImageBitmap, source: CollageRect, destination: CollageRect,
+    image: androidx.compose.ui.graphics.ImageBitmap, source: CollageRect, destination: CollageRect, alpha: Float = 1f,
 ) {
     val sx = (source.left * image.width).roundToInt().coerceIn(0, image.width - 1)
     val sy = (source.top * image.height).roundToInt().coerceIn(0, image.height - 1)
@@ -370,5 +451,5 @@ private fun DrawScope.drawCollageCrop(
     val bottom = (source.bottom * image.height).roundToInt().coerceIn(sy + 1, image.height)
     drawImage(image, IntOffset(sx, sy), IntSize(right - sx, bottom - sy),
         IntOffset(destination.left.roundToInt(), destination.top.roundToInt()),
-        IntSize(destination.width.roundToInt().coerceAtLeast(1), destination.height.roundToInt().coerceAtLeast(1)))
+        IntSize(destination.width.roundToInt().coerceAtLeast(1), destination.height.roundToInt().coerceAtLeast(1)), alpha = alpha)
 }

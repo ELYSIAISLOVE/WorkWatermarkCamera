@@ -1,6 +1,6 @@
 package com.watermark.camera.ui.gallery
 
-import androidx.activity.compose.BackHandler
+import com.watermark.camera.ui.design.motion.rememberWmBackMotion
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -163,7 +163,10 @@ fun GalleryScreen(
         viewModel.refresh()
     }
 
-    BackHandler { if (state.selectionMode) viewModel.clearSelection() else onBack() }
+    val backMotion = rememberWmBackMotion(
+        preview = !state.selectionMode && !projectSheet && !shareOptions && deletion.count == 0,
+        onBack = { if (state.selectionMode) viewModel.clearSelection() else onBack() },
+    )
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
@@ -205,7 +208,7 @@ fun GalleryScreen(
             }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(WmTheme.colors.bg)) {
+    Box(modifier = Modifier.fillMaxSize().then(backMotion).background(WmTheme.colors.bg)) {
         Column(
             modifier = Modifier
                 .fillMaxSize()

@@ -15,7 +15,7 @@ android {
         applicationId "com.watermark.camera"
         minSdk min_sdk
         targetSdk target_sdk
-        versionCode 110
+        versionCode 111
         versionName "1.0.2"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -199,6 +199,15 @@ if (providers.gradleProperty('cameraMotionUi').isPresent()) {
     android.sourceSets.test.java.srcDir('src/testMotionUi/java')
     tasks.withType(Test).configureEach {
         filter.includeTestsMatching('com.watermark.camera.ui.camera.CameraMotion*HostTest')
+        forkEvery = 1
+    }
+}
+
+// Optional Android 14 framework gesture dispatch, separate from Android 8.1 raster fixtures.
+if (providers.gradleProperty('predictiveBackUi').isPresent()) {
+    android.sourceSets.test.java.srcDir('src/testBackUi/java')
+    tasks.withType(Test).configureEach {
+        filter.includeTestsMatching('com.watermark.camera.ui.design.motion.*Back*HostTest')
         forkEvery = 1
     }
 }

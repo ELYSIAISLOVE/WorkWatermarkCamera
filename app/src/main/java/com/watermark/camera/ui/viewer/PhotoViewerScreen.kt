@@ -1,7 +1,7 @@
 package com.watermark.camera.ui.viewer
 
 import android.content.Intent
-import androidx.activity.compose.BackHandler
+import com.watermark.camera.ui.design.motion.rememberWmBackMotion
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -232,7 +232,11 @@ fun PhotoViewerScreen(
         )
         onBack()
     }
-    BackHandler(enabled = photoMotion?.hasGalleryOrigin == true && !shareOptions && !verificationDetails && deletion.count == 0) { navigateBack() }
+    val backMotion = rememberWmBackMotion(
+        enabled = !shareOptions && !verificationDetails && deletion.count == 0,
+        preview = !leaving && !state.isDeleting && !animating && dragFraction == 0f,
+        onBack = { if (!state.isDeleting) navigateBack() },
+    )
     val allowFlip = !leaving && photoMotion?.hidesViewer(state.uri) != true && !animating && committedFrom == null && returnJob == null && !state.isLoading &&
         (shown == null || shown?.uri == state.uri) && scale <= 1.001f && !state.isDeleting &&
         deletion.count == 0 && !sharing && !shareOptions && !verificationDetails
@@ -285,6 +289,7 @@ fun PhotoViewerScreen(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
+            .then(backMotion)
             .semantics {
                 if (allowFlip) customActions = buildList {
                     if (state.hasPrevious) add(CustomAccessibilityAction("上一张照片") {

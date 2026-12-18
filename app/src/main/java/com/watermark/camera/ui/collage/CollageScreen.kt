@@ -1,6 +1,6 @@
 package com.watermark.camera.ui.collage
 
-import androidx.activity.compose.BackHandler
+import com.watermark.camera.ui.design.motion.rememberWmBackMotion
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -77,6 +77,9 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
     var finishedDrop by remember { mutableStateOf<CollageDropFeedback?>(null) }
     var undoOrder by remember { mutableStateOf<CollageOrderUndo?>(null) }
     var pendingDrop by remember { mutableStateOf<CollagePendingDrop?>(null) }
+    var pendingTurn by remember { mutableStateOf<CollagePendingTurn?>(null) }
+    var finishedTurn by remember { mutableStateOf<CollagePhotoTurn?>(null) }
+    var pendingHeader by remember { mutableStateOf<CollagePendingHeader?>(null) }
     var previewWidth by remember { mutableIntStateOf(0) }
     var workspaceSize by remember { mutableStateOf(IntSize.Zero) }
     // A photo can be removed in the system gallery while this draft is in the background.
@@ -107,9 +110,15 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
     }
     val back = {
         pendingDrop = null
+        pendingTurn = null
+        pendingHeader = null
         if (selectedPath != null && !state.resumePrompt && !busy) viewModel.select(null) else exit()
     }
-    BackHandler(onBack = back)
+    val backMotion = rememberWmBackMotion(
+        preview = !busy && guideStep == null && activeSheet == null && !discard &&
+            selectedPath == null && pendingDrop == null && pendingTurn == null && pendingHeader == null,
+        onBack = back,
+    )
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) {
         if (!state.isGenerating && !state.isImporting) viewModel.flushDraft()
     }
@@ -122,12 +131,12 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
             }
         }
     }
-    val immediateKey = listOf(state.photoPaths, state.template, state.frame, state.turns,
+    val immediateKey = CollageImmediateKey(state.photoPaths, state.template, state.frame, state.turns,
         state.resumePrompt, previewEpoch, previewWidth)
-    val previewKey = immediateKey + listOf(state.heading, state.spacingDp, state.cornerDp)
-    var previousImmediateKey by remember { mutableStateOf<List<Any>?>(null) }
+    val previewKey = CollagePreviewKey(immediateKey, state.heading, state.spacingDp, state.cornerDp)
+    var previousImmediateKey by remember { mutableStateOf<CollageImmediateKey?>(null) }
     var lastGoodPreview by remember { mutableStateOf<Pair<List<String>, SheetResult>?>(null) }
-    val preview by produceState<Pair<List<Any>, Result<SheetResult>>?>(null, previewKey) {
+    val preview by produceState<Pair<CollagePreviewKey, Result<SheetResult>>?>(null, previewKey) {
         if (state.photoPaths.isNotEmpty() && !state.resumePrompt && previewWidth > 0) {
             val textOrSliderEdit = previousImmediateKey == immediateKey
             previousImmediateKey = immediateKey
@@ -145,14 +154,74 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
     val currentPreview = preview?.takeIf { it.first == previewKey }?.second
     val result = currentPreview?.getOrNull()
     val observedDrop = pendingDrop
-    val activeDrop = observedDrop?.takeIf { state.photoPaths == it.order.after &&
-        it.previewKey == listOf(state.template, state.frame, state.turns, state.resumePrompt,
-            previewEpoch, previewWidth, state.heading, state.spacingDp, state.cornerDp) }
+    val activeDrop = observedDrop?.takeIf { it.previewKey == previewKey }
+    val observedTurn = pendingTurn
+    val activeTurn = observedTurn?.takeIf { it.target == previewKey && currentPreview?.isFailure != true }
+    val observedHeader = pendingHeader
+    val headerReady = observedHeader?.takeIf {
+        result != null && previewKey.matchesFrameChange(it.fromKey, it.destination)
+    }
+    val shownHeader = headerReady?.feedback
     val visiblePreview = if (state.photoPaths.isNotEmpty() && !state.resumePrompt) {
-        activeDrop?.previous?.takeIf { currentPreview?.isFailure != true }
+        activeTurn?.let { state.photoPaths to it.previous }
+            ?: headerReady?.takeIf { it.feedback.removingHeader }?.let { state.photoPaths to it.previous }
+            ?: activeDrop?.previous?.takeIf { currentPreview?.isFailure != true }
             ?: result?.let { state.photoPaths to it } ?: lastGoodPreview
     } else null
     val shownDrop = activeDrop?.feedback?.takeIf { currentPreview?.isFailure != true }
+
+    LaunchedEffect(observedTurn, previewKey, result, currentPreview?.isFailure, finishedTurn) {
+        val turn = observedTurn ?: return@LaunchedEffect
+        if (pendingTurn === turn && (
+                (previewKey != turn.from && previewKey != turn.target)
+                    || currentPreview?.isFailure == true
+                    || (result != null && previewKey == turn.target && finishedTurn === turn.feedback)
+            )) pendingTurn = null
+    }
+    LaunchedEffect(observedTurn) {
+        val turn = observedTurn ?: return@LaunchedEffect
+        // A stalled decoder must not leave a fake rotated position on screen forever.
+        delay(2_500)
+        if (pendingTurn === turn) pendingTurn = null
+    }
+    LaunchedEffect(observedHeader, previewKey, currentPreview?.isFailure) {
+        val header = observedHeader ?: return@LaunchedEffect
+        if (pendingHeader === header && (
+                (previewKey != header.fromKey && !previewKey.matchesFrameChange(header.fromKey, header.destination))
+                    || currentPreview?.isFailure == true
+            )) pendingHeader = null
+    }
+    LaunchedEffect(observedHeader) {
+        val header = observedHeader ?: return@LaunchedEffect
+        delay(2_500)
+        if (pendingHeader === header) pendingHeader = null
+    }
+    fun rotatePhoto(path: String) {
+        val previous = result ?: return
+        if (previous.missing.isNotEmpty() && state.photoPaths.indexOf(path) in previous.missing) return
+        pendingDrop = null
+        pendingHeader = null
+        finishedTurn = null
+        pendingTurn = if (motion.medium > 0) CollagePendingTurn(
+            CollagePhotoTurn(path, collagePaperColor(state.frame)),
+            previous, previewKey, previewKey.forQuarterTurn(path),
+        ) else null
+        viewModel.rotate(path)
+    }
+    fun changeFrame(frame: CollageFrame) {
+        if (frame == state.frame) return
+        val preceding = pendingHeader?.takeIf { previewKey.matchesFrameChange(it.fromKey, it.destination) }
+        val from = if (result == null) preceding?.fromKey else previewKey
+        val previous = result ?: preceding?.previous
+        pendingDrop = null
+        pendingTurn = null
+        pendingHeader = if (motion.medium > 0 && from != null && previous != null && frame != from.immediate.frame) {
+            val removing = frame == CollageFrame.PLAIN
+            CollagePendingHeader(previous, from, frame,
+                CollageHeaderTurn(previous, removing, collagePaperColor(frame)))
+        } else null
+        viewModel.setFrame(frame)
+    }
     LaunchedEffect(observedDrop, activeDrop, currentPreview, finishedDrop) {
         if (observedDrop != null && pendingDrop === observedDrop &&
             (activeDrop == null || currentPreview?.isFailure == true ||
@@ -174,7 +243,7 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
             if (guideStep.isLast) finishGuide() else guideIndex++
         }
     }, onSkip = finishGuide) {
-        Column(Modifier.fillMaxSize().background(WmTheme.colors.bg).systemBarsPadding().imePadding()) {
+        Column(Modifier.fillMaxSize().then(backMotion).background(WmTheme.colors.bg).systemBarsPadding().imePadding()) {
             val hasSelection = selectedIndex >= 0 && !state.resumePrompt
             WmTopBar(title = if (hasSelection) "已选第 ${selectedIndex + 1} 张" else "拼图 · ${state.photoPaths.size} 张", onBack = back, actions = {
                 WmActionButton("引导", R.drawable.ic_ui_info,
@@ -195,8 +264,9 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
                     if (hasSelection) {
                         WmActionButton("替换", R.drawable.ic_ui_replace, { pick(selectedIndex) }, enabled = !busy)
                         WmActionButton("旋转 90°", R.drawable.ic_ui_rotate,
-                            { selectedPath?.let(viewModel::rotate) },
-                            enabled = !busy && result?.missing?.contains(selectedIndex) == false)
+                            { selectedPath?.let(::rotatePhoto) },
+                            enabled = !busy && pendingTurn == null && shownDrop == null &&
+                                result?.missing?.contains(selectedIndex) == false)
                         WmActionButton("移除", R.drawable.ic_ui_delete,
                             { viewModel.remove(selectedIndex) }, enabled = !busy)
                     } else {
@@ -217,28 +287,38 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
                 }
             }
             Box(Modifier.fillMaxWidth().weight(1f).onSizeChanged {
-                if (workspaceSize != IntSize.Zero && workspaceSize != it) pendingDrop = null
+                if (workspaceSize != IntSize.Zero && workspaceSize != it) {
+                    pendingDrop = null
+                    pendingTurn = null
+                    pendingHeader = null
+                }
                 workspaceSize = it
                 if (it.width > 0) previewWidth = ((it.width + 63) / 64 * 64).coerceAtMost(1800)
             }) {
                 if (visiblePreview != null) {
                     val (displayedPaths, displayedResult) = visiblePreview
                     CollageWorkspace(displayedResult, displayedPaths, selectedPath,
-                        enabled = !busy && shownDrop == null && result != null && guideStep == null && activeSheet == null && !discard,
+                        enabled = !busy && shownDrop == null && shownHeader == null && pendingTurn == null &&
+                            result != null && guideStep == null && activeSheet == null && !discard,
                         onSelect = viewModel::select,
                         onMove = { drop ->
                             viewModel.movePhoto(drop.source, drop.target)?.let { order ->
                                 finishedDrop = null
                                 pendingDrop = if (motion.medium > 0) CollagePendingDrop(
                                     drop, order, displayedPaths to displayedResult,
-                                    listOf(state.template, state.frame, state.turns, state.resumePrompt,
-                                        previewEpoch, previewWidth, state.heading, state.spacingDp, state.cornerDp),
+                                    previewKey.forOrder(order.after),
                                 ) else null
                                 undoOrder = order
                             }
                         },
                         pendingDrop = shownDrop,
-                        animateGrid = state.template == CollageTemplate.Grid9,
+                        animateGrid = state.template == CollageTemplate.Grid9 ||
+                            state.template == CollageTemplate.Grid2 || state.template == CollageTemplate.Grid4,
+                        fixedCellGeometry = state.template == CollageTemplate.Grid2 || state.template == CollageTemplate.Grid4,
+                        photoTurn = activeTurn?.feedback,
+                        onPhotoTurnFinished = { finishedTurn = it },
+                        headerTurn = shownHeader,
+                        onHeaderTurnFinished = { if (pendingHeader?.feedback === it) pendingHeader = null },
                         onDropAnimationFinished = { finishedDrop = it },
                         modifier = Modifier.fillMaxSize())
                     if (currentPreview?.isFailure == true) {
@@ -291,7 +371,8 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
                             state.isImporting -> "读取中…"
                             else -> "保存拼图"
                         }, onClick = { message = null; viewModel.generate() },
-                            enabled = state.canGenerate && result?.missing?.isEmpty() == true && !state.resumePrompt && shownDrop == null,
+                            enabled = state.canGenerate && result?.missing?.isEmpty() == true && !state.resumePrompt &&
+                                shownDrop == null && pendingTurn == null && shownHeader == null,
                             icon = painterResource(R.drawable.ic_ui_save),
                             busy = busy, modifier = modifier.guideTarget(CollageGuideStep.SAVE))
                     }
@@ -334,7 +415,7 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
                         CollageLayoutPicker(state.template, state.photoPaths.size, enabled = !busy,
                             onSelect = viewModel::setTemplate)
                         Text("表头与外框", style = WmTypography.bodyMedium)
-                        CollageFramePicker(state.frame, enabled = !busy, onSelect = viewModel::setFrame)
+                        CollageFramePicker(state.frame, enabled = !busy, onSelect = ::changeFrame)
                         if (state.frame != CollageFrame.PLAIN) {
                             val h = state.heading
                             OutlinedTextField(h.title, { viewModel.setHeading(h.copy(title = it)) }, label = { Text("标题") }, singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
@@ -374,5 +455,19 @@ private data class CollagePendingDrop(
     val feedback: CollageDropFeedback,
     val order: CollageOrderUndo,
     val previous: Pair<List<String>, SheetResult>,
-    val previewKey: List<Any>,
+    val previewKey: CollagePreviewKey,
+)
+
+private data class CollagePendingTurn(
+    val feedback: CollagePhotoTurn,
+    val previous: SheetResult,
+    val from: CollagePreviewKey,
+    val target: CollagePreviewKey,
+)
+
+private data class CollagePendingHeader(
+    val previous: SheetResult,
+    val fromKey: CollagePreviewKey,
+    val destination: CollageFrame,
+    val feedback: CollageHeaderTurn,
 )

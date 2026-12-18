@@ -2,6 +2,11 @@ package com.watermark.camera.ui
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.EnterTransition
@@ -32,6 +37,8 @@ import com.watermark.camera.ui.collage.CollageScreen
 import com.watermark.camera.ui.gallery.GalleryScreen
 import com.watermark.camera.ui.gallery.GalleryPhotoMotionHost
 import com.watermark.camera.ui.design.WmTheme
+import com.watermark.camera.ui.design.motion.LocalWmInteractiveBackCommit
+import com.watermark.camera.ui.design.motion.rememberWmBackMotion
 import com.watermark.camera.ui.navigation.Routes
 import com.watermark.camera.ui.markup.MarkupScreen
 import com.watermark.camera.ui.onboarding.OnboardingScreen
@@ -95,139 +102,153 @@ fun WatermarkApp(navController: NavHostController = rememberNavController()) {
     val page = motion.medium
     val appear = if (page > 0) fadeIn(tween(page, easing = FastOutSlowInEasing)) else EnterTransition.None
     val disappear = if (page > 0) fadeOut(tween(page, easing = FastOutSlowInEasing)) else ExitTransition.None
-    GalleryPhotoMotionHost {
-        NavHost(
-            navController = navController,
-            startDestination = startDestination,
-            enterTransition = {
-                if (page <= 0 || targetState.destination.route == Routes.CAMERA) EnterTransition.None
-                else if (galleryViewerPair(initialState.destination.route, targetState.destination.route)) appear
-                else appear + slideInHorizontally(tween(page, easing = FastOutSlowInEasing)) { it * 12 / 100 }
-            },
-            exitTransition = {
-                if (page <= 0 || initialState.destination.route == Routes.CAMERA) ExitTransition.None
-                else if (galleryViewerPair(initialState.destination.route, targetState.destination.route)) disappear
-                else disappear + slideOutHorizontally(tween(page, easing = FastOutSlowInEasing)) { -it * 3 / 100 }
-            },
-            popEnterTransition = {
-                if (page <= 0 || targetState.destination.route == Routes.CAMERA) EnterTransition.None
-                else if (galleryViewerPair(initialState.destination.route, targetState.destination.route)) appear
-                else appear + slideInHorizontally(tween(page, easing = FastOutSlowInEasing)) { -it * 3 / 100 }
-            },
-            popExitTransition = {
-                if (page <= 0 || initialState.destination.route == Routes.CAMERA) ExitTransition.None
-                else if (galleryViewerPair(initialState.destination.route, targetState.destination.route)) disappear
-                else disappear + slideOutHorizontally(tween(page, easing = FastOutSlowInEasing)) { it * 12 / 100 }
-            },
-        ) {
+    var gestureCommit by remember { mutableStateOf<String?>(null) }
+    Box(Modifier.fillMaxSize().background(WmTheme.colors.bg)) {
+        CompositionLocalProvider(LocalWmInteractiveBackCommit provides {
+            gestureCommit = navController.currentBackStackEntry?.id
+        }) {
+            GalleryPhotoMotionHost {
+                NavHost(
+                    navController = navController,
+                    startDestination = startDestination,
+                    enterTransition = {
+                        if (page <= 0 || targetState.destination.route == Routes.CAMERA) EnterTransition.None
+                        else if (galleryViewerPair(initialState.destination.route, targetState.destination.route)) appear
+                        else appear + slideInHorizontally(tween(page, easing = FastOutSlowInEasing)) { it * 12 / 100 }
+                    },
+                    exitTransition = {
+                        if (page <= 0 || initialState.destination.route == Routes.CAMERA) ExitTransition.None
+                        else if (galleryViewerPair(initialState.destination.route, targetState.destination.route)) disappear
+                        else disappear + slideOutHorizontally(tween(page, easing = FastOutSlowInEasing)) { -it * 3 / 100 }
+                    },
+                    popEnterTransition = {
+                        if (page <= 0 || targetState.destination.route == Routes.CAMERA) EnterTransition.None
+                        else if (galleryViewerPair(initialState.destination.route, targetState.destination.route)) appear
+                        else appear + slideInHorizontally(tween(page, easing = FastOutSlowInEasing)) { -it * 3 / 100 }
+                    },
+                    popExitTransition = {
+                        if (page <= 0 || initialState.destination.route == Routes.CAMERA) ExitTransition.None
+                        else if (gestureCommit == initialState.id ||
+                            galleryViewerPair(initialState.destination.route, targetState.destination.route)) disappear
+                        else disappear + slideOutHorizontally(tween(page, easing = FastOutSlowInEasing)) { it * 12 / 100 }
+                    },
+                ) {
 
-            composable(Routes.ONBOARDING) { entry ->
-                OnboardingScreen(
-                    onDone = done@{
-                        if (navController.currentBackStackEntry != entry) return@done
-                        if (UiPrefs.completePermissionOnboarding(context)) guideIndex = 0
-                        navController.navigate(Routes.CAMERA) {
-                            popUpTo(Routes.ONBOARDING) { inclusive = true }
-                        }
-                    }
-                )
-            }
-
-            composable(Routes.CAMERA) {
-                val step = GuideStep.entries.getOrNull(guideIndex)?.takeIf { it.route == Routes.CAMERA }
-                GuidedContent(step, onNext = { step?.let(::advanceGuide) }, onSkip = ::finishGuide) {
-                    CameraScreen(
-                        onOpenGallery = { navController.navigate(Routes.GALLERY) { launchSingleTop = true } },
-                        onOpenSettings = { navController.navigate(Routes.SETTINGS) { launchSingleTop = true } },
-                        onOpenRecent = { uri -> navController.navigate(Routes.viewer(uri)) { launchSingleTop = true } },
-                    )
-                }
-            }
-
-            composable(Routes.GALLERY) { entry ->
-                val step = GuideStep.entries.getOrNull(guideIndex)?.takeIf { it.route == Routes.GALLERY }
-                GuidedContent(step, onNext = { step?.let(::advanceGuide) }, onSkip = ::finishGuide) {
-                    GalleryScreen(
-                        consumeDeletedUri = { entry.savedStateHandle.remove<String>("deletedPhotoUri") },
-                        onBack = {
-                            if (navController.currentBackStackEntry == entry &&
-                                !navController.popBackStack(Routes.CAMERA, inclusive = false)
-                            ) {
+                    composable(Routes.ONBOARDING) { entry ->
+                        OnboardingScreen(
+                            onDone = done@{
+                                if (navController.currentBackStackEntry != entry) return@done
+                                if (UiPrefs.completePermissionOnboarding(context)) guideIndex = 0
                                 navController.navigate(Routes.CAMERA) {
-                                    popUpTo(Routes.GALLERY) { inclusive = true }
-                                    launchSingleTop = true
+                                    popUpTo(Routes.ONBOARDING) { inclusive = true }
                                 }
                             }
-                        },
-                        onOpenViewer = { uri, filter, project ->
-                            if (navController.currentBackStackEntry == entry) {
-                                navController.navigate(Routes.viewer(uri, filter.name, project)) { launchSingleTop = true }
-                            }
-                        },
-                        onSendToCollage = { uris ->
-                            CollageHandoff.put(uris)
-                            navController.navigate(Routes.COLLAGE)
-                        },
-                    )
+                        )
+                    }
+
+                    composable(Routes.CAMERA) {
+                        val step = GuideStep.entries.getOrNull(guideIndex)?.takeIf { it.route == Routes.CAMERA }
+                        GuidedContent(step, onNext = { step?.let(::advanceGuide) }, onSkip = ::finishGuide) {
+                            CameraScreen(
+                                onOpenGallery = { navController.navigate(Routes.GALLERY) { launchSingleTop = true } },
+                                onOpenSettings = { navController.navigate(Routes.SETTINGS) { launchSingleTop = true } },
+                                onOpenRecent = { uri -> navController.navigate(Routes.viewer(uri)) { launchSingleTop = true } },
+                            )
+                        }
+                    }
+
+                    composable(Routes.GALLERY) { entry ->
+                        val step = GuideStep.entries.getOrNull(guideIndex)?.takeIf { it.route == Routes.GALLERY }
+                        GuidedContent(step, onNext = { step?.let(::advanceGuide) }, onSkip = ::finishGuide) {
+                            GalleryScreen(
+                                consumeDeletedUri = { entry.savedStateHandle.remove<String>("deletedPhotoUri") },
+                                onBack = {
+                                    if (navController.currentBackStackEntry == entry &&
+                                        !navController.popBackStack(Routes.CAMERA, inclusive = false)
+                                    ) {
+                                        navController.navigate(Routes.CAMERA) {
+                                            popUpTo(Routes.GALLERY) { inclusive = true }
+                                            launchSingleTop = true
+                                        }
+                                    }
+                                },
+                                onOpenViewer = { uri, filter, project ->
+                                    if (navController.currentBackStackEntry == entry) {
+                                        navController.navigate(Routes.viewer(uri, filter.name, project)) { launchSingleTop = true }
+                                    }
+                                },
+                                onSendToCollage = { uris ->
+                                    CollageHandoff.put(uris)
+                                    navController.navigate(Routes.COLLAGE)
+                                },
+                            )
+                        }
+                    }
+
+                    composable(
+                        route = Routes.VIEWER,
+                        arguments = listOf(
+                            navArgument(Routes.ARG_URI) { type = NavType.StringType },
+                            navArgument(Routes.ARG_FILTER) { type = NavType.StringType; nullable = true; defaultValue = null },
+                            navArgument(Routes.ARG_PROJECT) { type = NavType.StringType; nullable = true; defaultValue = null },
+                        ),
+                    ) {
+                        PhotoViewerScreen(
+                            onBack = { navController.popBackStack() },
+                            onOpenMarkup = { uri -> navController.navigate(Routes.markup(uri)) },
+                            onDeleted = { deletedUri ->
+                                navController.previousBackStackEntry?.takeIf { it.destination.route == Routes.GALLERY }
+                                    ?.savedStateHandle?.set("deletedPhotoUri", deletedUri)
+                                navController.popBackStack()
+                            },
+                        )
+                    }
+
+                    composable(
+                        route = Routes.MARKUP,
+                        arguments = listOf(navArgument(Routes.ARG_URI) { type = NavType.StringType }),
+                    ) {
+                        MarkupScreen(
+                            onBack = { navController.popBackStack() },
+                            onOpenSaved = { uri ->
+                                navController.navigate(Routes.viewer(uri)) {
+                                    popUpTo(Routes.MARKUP) { inclusive = true }
+                                }
+                            },
+                        )
+                    }
+
+                    composable(Routes.COLLAGE) {
+                        CollageScreen(
+                            onBack = { navController.popBackStack() },
+                            onOpenResult = { uri -> navController.navigate(Routes.viewer(uri)) },
+                        )
+                    }
+
+                    composable(Routes.SETTINGS) {
+                        val back = { navController.popBackStack(); Unit }
+                        val backMotion = rememberWmBackMotion(onBack = back)
+                        Box(Modifier.fillMaxSize().then(backMotion)) {
+                            SettingsScreen(
+                                onBack = back,
+                                onOpenAbout = { navController.navigate(Routes.ABOUT) },
+                                onOpenGuide = {
+                                    replayGuide = true
+                                    guideIndex = 0
+                                    if (!navController.popBackStack(Routes.CAMERA, inclusive = false)) {
+                                        navController.navigate(Routes.CAMERA) { launchSingleTop = true }
+                                    }
+                                },
+                            )
+                        }
+                    }
+
+                    composable(Routes.ABOUT) {
+                        val back = { navController.popBackStack(); Unit }
+                        val backMotion = rememberWmBackMotion(onBack = back)
+                        Box(Modifier.fillMaxSize().then(backMotion)) { AboutScreen(onBack = back) }
+                    }
                 }
-            }
-
-            composable(
-                route = Routes.VIEWER,
-                arguments = listOf(
-                    navArgument(Routes.ARG_URI) { type = NavType.StringType },
-                    navArgument(Routes.ARG_FILTER) { type = NavType.StringType; nullable = true; defaultValue = null },
-                    navArgument(Routes.ARG_PROJECT) { type = NavType.StringType; nullable = true; defaultValue = null },
-                ),
-            ) {
-                PhotoViewerScreen(
-                    onBack = { navController.popBackStack() },
-                    onOpenMarkup = { uri -> navController.navigate(Routes.markup(uri)) },
-                    onDeleted = { deletedUri ->
-                        navController.previousBackStackEntry?.takeIf { it.destination.route == Routes.GALLERY }
-                            ?.savedStateHandle?.set("deletedPhotoUri", deletedUri)
-                        navController.popBackStack()
-                    },
-                )
-            }
-
-            composable(
-                route = Routes.MARKUP,
-                arguments = listOf(navArgument(Routes.ARG_URI) { type = NavType.StringType }),
-            ) {
-                MarkupScreen(
-                    onBack = { navController.popBackStack() },
-                    onOpenSaved = { uri ->
-                        navController.navigate(Routes.viewer(uri)) {
-                            popUpTo(Routes.MARKUP) { inclusive = true }
-                        }
-                    },
-                )
-            }
-
-            composable(Routes.COLLAGE) {
-                CollageScreen(
-                    onBack = { navController.popBackStack() },
-                    onOpenResult = { uri -> navController.navigate(Routes.viewer(uri)) },
-                )
-            }
-
-            composable(Routes.SETTINGS) {
-                SettingsScreen(
-                    onBack = { navController.popBackStack() },
-                    onOpenAbout = { navController.navigate(Routes.ABOUT) },
-                    onOpenGuide = {
-                        replayGuide = true
-                        guideIndex = 0
-                        if (!navController.popBackStack(Routes.CAMERA, inclusive = false)) {
-                            navController.navigate(Routes.CAMERA) { launchSingleTop = true }
-                        }
-                    },
-                )
-            }
-
-            composable(Routes.ABOUT) {
-                AboutScreen(onBack = { navController.popBackStack() })
             }
         }
     }
