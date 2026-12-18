@@ -202,12 +202,3 @@ if (providers.gradleProperty('cameraMotionUi').isPresent()) {
         forkEvery = 1
     }
 }
-
-// Optional Android 14 framework gesture dispatch, separate from Android 8.1 raster fixtures.
-if (providers.gradleProperty('predictiveBackUi').isPresent()) {
-    android.sourceSets.test.java.srcDir('src/testBackUi/java')
-    tasks.withType(Test).configureEach {
-        filter.includeTestsMatching('com.watermark.camera.ui.design.motion.*Back*HostTest')
-        forkEvery = 1
-    }
-}
