@@ -206,20 +206,7 @@ private fun drawCollageDecoration(
         // Only the outer background is rounded. No photo rectangle is clipped.
         val radius = corner.coerceIn(0f, 24f) * 2f
         val formal = frame == CollageFrame.FORMAL
-        paint.color = Color.WHITE
-        paint.shader = LinearGradient(0f, 0f, width, 240f,
-            if (formal) 0xFFF0F3F1.toInt() else 0xFFF4F2EB.toInt(),
-            if (formal) 0xFFFBFCFB.toInt() else 0xFFFFFEFA.toInt(), Shader.TileMode.CLAMP)
-        canvas.drawRoundRect(0f, 0f, width, total, radius, radius, paint)
-        paint.shader = null
-        if (formal) {
-            paint.color = Color.WHITE
-            paint.shader = LinearGradient(0f, 0f, width, 190f,
-                0xFF193B34.toInt(), 0xFF315249.toInt(), Shader.TileMode.CLAMP)
-            canvas.drawRoundRect(0f, 0f, width, pad + 85f, radius, radius, paint)
-            canvas.drawRect(0f, pad + 58f, width, pad + 85f, paint)
-            paint.shader = null
-        }
+        CollageStock.flat(canvas, paint, formal, width, total, pad, heading.height, radius)
         paint.color = if (formal) Color.WHITE else 0xFF29332F.toInt()
         paint.textSize = heading.titleSize
         paint.typeface = collageHeadingTypeface(frame)
