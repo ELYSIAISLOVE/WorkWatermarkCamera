@@ -31,13 +31,8 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.util.concurrent.TimeUnit
 
-@Config(sdk = [27], application = WatermarkCameraApp::class, qualifiers = "w360dp-h640dp-port-mdpi")
-class CollageGuideDragHostTest : CollageGuideHostBase() {
-    @Test fun longPressDragAndCancelThroughPointerInput() = exerciseDrag(grid = false)
-
-    @Test fun nineGridDragCanCrossRowsAndReverse() = exerciseDrag(grid = true)
-
-    private fun exerciseDrag(grid: Boolean) {
+abstract class CollageGuideDragHostBase : CollageGuideHostBase() {
+    protected fun exerciseDrag(grid: Boolean) {
         val left = CollageRect(0f, 0f, .45f, 1f)
         val right = CollageRect(.55f, 0f, 1f, 1f)
         val sheet = Bitmap.createBitmap(360, 360, Bitmap.Config.ARGB_8888)
@@ -182,4 +177,14 @@ class CollageGuideDragHostTest : CollageGuideHostBase() {
             assertEquals("Gap, cancellation and multi-touch must not commit", 1, drops.size)
         }
     }
+}
+
+@Config(sdk = [27], application = WatermarkCameraApp::class, qualifiers = "w360dp-h640dp-port-mdpi")
+class CollageGuideDragHostTest : CollageGuideDragHostBase() {
+    @Test fun longPressDragAndCancelThroughPointerInput() = exerciseDrag(grid = false)
+}
+
+@Config(sdk = [27], application = WatermarkCameraApp::class, qualifiers = "w360dp-h640dp-port-mdpi")
+class CollageGuideNineGridDragHostTest : CollageGuideDragHostBase() {
+    @Test fun nineGridDragCanCrossRowsAndReverse() = exerciseDrag(grid = true)
 }

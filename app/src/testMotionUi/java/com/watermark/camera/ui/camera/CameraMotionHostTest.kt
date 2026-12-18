@@ -51,13 +51,9 @@ import org.robolectric.annotation.GraphicsMode
 
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [27], application = WatermarkCameraApp::class, qualifiers = "w360dp-h640dp-port-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-class CameraMotionPickerHostTest {
-    @Test fun rapidSelectionAndImmediateCaptureWithStandardMotion() = exercise(1f, 360, 640, 1f, false)
-    @Test fun largeTextCompactPickerWithSystemMotionOff() = exercise(0f, 320, 580, 1.5f, true)
-
-    private fun exercise(scale: Float, width: Int, height: Int, font: Float, dark: Boolean) {
+abstract class CameraMotionPickerHostBase {
+    protected fun exercise(scale: Float, width: Int, height: Int, font: Float, dark: Boolean) {
         val looper = Looper.getMainLooper()
         Dispatchers.setMain(Handler(looper).asCoroutineDispatcher("camera-motion-host"))
         val app = RuntimeEnvironment.getApplication()
@@ -93,32 +89,33 @@ class CameraMotionPickerHostTest {
                     Snapshot.sendApplyNotifications()
                     shadowOf(looper).idleFor(ms, MILLISECONDS)
                 }
-                fun clickable(label: String): SemanticsNode {
+                fun clickable(label: String, selected: Boolean? = null): SemanticsNode {
                     repeat(60) {
                         tick()
                         allNodes(view).firstOrNull { node ->
                             node.config.getOrNull(SemanticsActions.OnClick) != null &&
                                 node.boundsInRoot.width > 0 &&
+                                (selected == null || node.config.getOrNull(SemanticsProperties.Selected) == selected) &&
                                 (node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label } ||
                                     label in node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty())
                         }?.let { return it }
                         Thread.sleep(8)
                     }
-                    error("Missing action: $label")
+                    error("Missing action: $label (selected=$selected)")
                 }
                 fun click(label: String) {
                     assertTrue(clickable(label).config.getOrNull(SemanticsActions.OnClick)?.action?.invoke() == true)
                 }
 
-                assertEquals(true, clickable(first.displayName).config.getOrNull(SemanticsProperties.Selected))
+                clickable(first.displayName, selected = true)
                 record(view, width, height, "picker-start")
                 click(second.displayName)
                 // Reverse immediately without waiting for the first border transition to end.
                 click(first.displayName)
                 click(second.displayName)
                 assertEquals(listOf(second, first, second), selected)
-                assertEquals(true, clickable(second.displayName).config.getOrNull(SemanticsProperties.Selected))
-                assertEquals(false, clickable(first.displayName).config.getOrNull(SemanticsProperties.Selected))
+                clickable(second.displayName, selected = true)
+                clickable(first.displayName, selected = false)
                 click("拍摄")
                 assertEquals(1, shutterClicks)
                 repeat(15) { tick() }
@@ -148,4 +145,14 @@ class CameraMotionPickerHostTest {
             }
         } finally { bitmap.recycle() }
     }
+}
+
+@Config(sdk = [27], application = WatermarkCameraApp::class, qualifiers = "w360dp-h640dp-port-mdpi")
+class CameraMotionPickerHostTest : CameraMotionPickerHostBase() {
+    @Test fun rapidSelectionAndImmediateCaptureWithStandardMotion() = exercise(1f, 360, 640, 1f, false)
+}
+
+@Config(sdk = [27], application = WatermarkCameraApp::class, qualifiers = "w320dp-h580dp-port-mdpi")
+class CameraMotionCompactHostTest : CameraMotionPickerHostBase() {
+    @Test fun largeTextCompactPickerWithSystemMotionOff() = exercise(0f, 320, 580, 1.5f, true)
 }
