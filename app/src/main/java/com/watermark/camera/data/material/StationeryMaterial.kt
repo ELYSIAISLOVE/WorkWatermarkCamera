@@ -2,6 +2,9 @@ package com.watermark.camera.data.material
 
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Shader
@@ -48,6 +51,35 @@ internal object StationeryMaterial {
         if (stamp) stampTile else reportTile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT
     ).apply {
         if (scale != 1f) setLocalMatrix(Matrix().apply { setScale(scale, scale) })
+    }
+
+    /**
+     * Draw entirely inside the caller's clipped paper. Broad light establishes direction;
+     * the short warm-gray lower edge reads as thickness after downsampling, not an outline.
+     */
+    fun drawPaperEdges(canvas: Canvas, paint: Paint, bounds: RectF, strength: Int) {
+        if (bounds.width() <= 0f || bounds.height() <= 0f) return
+        val w = bounds.width()
+        val h = bounds.height()
+        val weight = strength.coerceIn(0, 255)
+        val edge = minOf(w, h) * .033f
+        fun wash(x: Float, y: Float, toX: Float, toY: Float, start: Int, end: Int, area: RectF) {
+            paint.color = -1
+            paint.alpha = weight
+            paint.shader = LinearGradient(x, y, toX, toY, start, end, Shader.TileMode.CLAMP)
+            canvas.drawRect(area, paint)
+        }
+        wash(bounds.left, bounds.top, bounds.left, bounds.top + h * .33f,
+            0x59FFFDF6, 0x00FFFDF6, bounds)
+        wash(bounds.left, bounds.top, bounds.left + w * .20f, bounds.top,
+            0x28FFFEF6, 0x00FFFEF6, bounds)
+        wash(bounds.left, bounds.bottom - edge * 2.4f, bounds.left, bounds.bottom,
+            0x00977149, 0x48977149, bounds)
+        val cutEdge = RectF(bounds.left, bounds.bottom - edge * .62f, bounds.right, bounds.bottom)
+        wash(cutEdge.left, cutEdge.top, cutEdge.left, cutEdge.bottom,
+            0x2B806344, 0x5E806344, cutEdge)
+        paint.shader = null
+        paint.alpha = 255
     }
 
     /** A small top-side satin highlight. Cool document styles intentionally have no grain. */

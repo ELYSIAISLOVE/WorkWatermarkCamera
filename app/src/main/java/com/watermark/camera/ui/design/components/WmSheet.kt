@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -26,6 +27,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -50,17 +52,12 @@ fun WmBottomSheet(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = WmTheme.colors
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
+    WmModalSheet(
+        onDismiss = onDismiss,
         modifier = modifier,
-        sheetState = sheetState,
         shape = RoundedCornerShape(topStart = WmRadius.xlarge, topEnd = WmRadius.xlarge),
-        containerColor = colors.surfaceRaised,
-        contentColor = colors.onSurface,
-        scrimColor = colors.scrim,
-        tonalElevation = 0.dp,
-        dragHandle = { WmSheetHandle() },
+        surface = colors.surfaceRaised,
+        ink = colors.onSurface,
     ) {
         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             Column(
@@ -97,6 +94,31 @@ fun WmBottomSheet(
             }
         }
     }
+}
+
+/** One anchored drag/settle owner. Do not wrap in a second slide animation. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun WmModalSheet(
+    onDismiss: () -> Unit,
+    modifier: Modifier,
+    shape: CornerBasedShape,
+    surface: Color,
+    ink: Color,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        modifier = modifier,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = shape,
+        containerColor = surface,
+        contentColor = ink,
+        scrimColor = WmTheme.colors.scrim,
+        tonalElevation = 0.dp,
+        dragHandle = { WmSheetHandle() },
+        content = content,
+    )
 }
 
 /** 抓手：32×4dp 圆角条，位于面板顶部正中，视觉与手势双重提示可下拉。 */

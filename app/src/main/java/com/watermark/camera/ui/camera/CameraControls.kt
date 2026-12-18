@@ -1,7 +1,6 @@
 package com.watermark.camera.ui.camera
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -302,9 +301,10 @@ fun ShutterButton(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val shutterColor = WmTheme.colors.onSurface
+    val motion = WmTheme.motion
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.92f else 1f,
-        animationSpec = tween(WmTheme.motion.short),
+        targetValue = if (pressed && enabled && motion.press > 0) 0.91f else 1f,
+        animationSpec = motion.spec(if (pressed) motion.press else motion.short),
         label = "shutterScale",
     )
     Box(
@@ -330,12 +330,14 @@ fun ShutterButton(
         Box(
             modifier = Modifier
                 .size(minOf(WmSize.shutterRing, touchSize - 8.dp))
-                .graphicsLayer { scaleX = scale; scaleY = scale }
                 .alpha(if (enabled) 1f else 0.4f)
                 .border(3.dp, shutterColor, CircleShape)
-                .padding(6.dp)
-                .background(shutterColor, CircleShape),
-        )
+                .padding(6.dp),
+        ) {
+            Box(Modifier.matchParentSize()
+                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .background(shutterColor, CircleShape))
+        }
     }
 }
 

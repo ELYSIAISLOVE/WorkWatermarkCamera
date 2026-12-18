@@ -40,7 +40,12 @@ class WatermarkOverlayView @JvmOverloads constructor(
 
     var watermarkConfig: WatermarkConfig = WatermarkConfig()
         set(value) {
+            if (field == value) return
+            val previous = field
             field = value
+            if (previous.template.activeDesign() != value.template.activeDesign() && lastMetrics != null) {
+                animateDesign()
+            }
             invalidate()
         }
 
@@ -94,6 +99,8 @@ class WatermarkOverlayView @JvmOverloads constructor(
     private var snappedIndex = -1
     private var pressScale = 1f
     private var scaleAnimator: ValueAnimator? = null
+    private var designAnimator: ValueAnimator? = null
+    private var designAlpha = 255
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val snapRadiusPx = context.dimenF(R.dimen.snap_radius)
@@ -129,12 +136,21 @@ class WatermarkOverlayView @JvmOverloads constructor(
         )
         lastMetrics = metrics
         val screen = metrics?.let { plane.screenBounds(it.bounds) }
-        if (screen != null && pressScale != 1f) {
-            canvas.save()
-            canvas.scale(pressScale, pressScale, screen.centerX, screen.centerY)
+        // Preview-only handoff. Only this card's rectangle gets a temporary layer;
+        // the camera surface and export renderer don't animate or allocate a full frame.
+        if (screen != null) {
+            val checkpoint = canvas.save()
+            if (pressScale != 1f) {
+                canvas.scale(pressScale, pressScale, screen.centerX, screen.centerY)
+            }
+            if (designAlpha < 255) {
+                val extra = 4f * resources.displayMetrics.density
+                canvas.saveLayerAlpha(screen.left - extra, screen.top - extra,
+                    screen.left + screen.width + extra, screen.top + screen.height + extra, designAlpha)
+            }
             renderer.draw(canvas, width.toFloat(), height.toFloat(), watermarkConfig, locationText,
                 orient, timeMs, timeBadge, previewMode = true)
-            canvas.restore()
+            canvas.restoreToCount(checkpoint)
         } else {
             renderer.draw(canvas, width.toFloat(), height.toFloat(), watermarkConfig, locationText,
                 orient, timeMs, timeBadge, previewMode = true)
@@ -260,6 +276,26 @@ class WatermarkOverlayView @JvmOverloads constructor(
         else -> WatermarkPosition.CENTER
     }
 
+    private fun animateDesign() {
+        val durationMs = Motion.duration(context, R.integer.motion_short)
+        if (durationMs <= 0L || !isAttachedToWindow || dragging) {
+            designAnimator?.cancel()
+            designAlpha = 255
+            return
+        }
+        val start = if (designAnimator?.isRunning == true) designAlpha else 207
+        designAnimator?.cancel()
+        designAnimator = ValueAnimator.ofInt(start, 255).apply {
+            duration = durationMs
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                designAlpha = it.animatedValue as Int
+                invalidate()
+            }
+            start()
+        }
+    }
+
     private fun animateScale(target: Float, duration: Long) {
         scaleAnimator?.cancel()
         if (duration <= 0L) {
@@ -287,6 +323,8 @@ class WatermarkOverlayView @JvmOverloads constructor(
     override fun onDetachedFromWindow() {
         handler.removeCallbacks(ticker)
         scaleAnimator?.cancel()
+        designAnimator?.cancel()
+        designAlpha = 255
         super.onDetachedFromWindow()
     }
 

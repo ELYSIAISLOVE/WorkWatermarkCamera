@@ -1,6 +1,7 @@
 package com.watermark.camera.ui.viewer
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -47,6 +48,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
@@ -73,6 +77,8 @@ import com.watermark.camera.ui.common.FeedbackHost
 import com.watermark.camera.ui.common.rememberFeedbackState
 import com.watermark.camera.ui.common.rememberPhotoFull
 import com.watermark.camera.ui.design.components.WmIconButton
+import com.watermark.camera.ui.design.WmTheme
+import com.watermark.camera.ui.gallery.LocalGalleryPhotoMotion
 import com.watermark.camera.ui.design.tokens.WmSpace
 import com.watermark.camera.ui.design.tokens.WmTypography
 import java.io.File
@@ -175,13 +181,17 @@ fun PhotoViewerScreen(
         )
     }
 
+    val photoMotionOnDeletion = LocalGalleryPhotoMotion.current
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         viewModel.load()
     }
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
             when (event) {
-                is PhotoViewerUiEvent.Deleted -> onDeleted(event.uri)
+                is PhotoViewerUiEvent.Deleted -> {
+                    photoMotionOnDeletion?.reset()
+                    onDeleted(event.uri)
+                }
                 is PhotoViewerUiEvent.Message ->
                     if (event.isError) feedback.error(event.text) else feedback.show(event.text)
             }
@@ -203,7 +213,27 @@ fun PhotoViewerScreen(
     var returnJob by remember { mutableStateOf<Job?>(null) }
     val animating = outgoing != null
     val photoReady = shown?.uri == state.uri && !state.isLoading && !state.missing
-    val allowFlip = !animating && committedFrom == null && returnJob == null && !state.isLoading &&
+    val photoMotion = LocalGalleryPhotoMotion.current
+    val photoMotionDuration = WmTheme.motion.long
+    var photoViewport by remember { mutableStateOf(Rect.Zero) }
+    var leaving by remember { mutableStateOf(false) }
+    LaunchedEffect(photoViewport, state.uri, photoMotionDuration) {
+        photoMotion?.open(state.uri, photoViewport, photoMotionDuration)
+    }
+    fun navigateBack() {
+        if (leaving) return
+        leaving = true
+        photoMotion?.close(
+            uri = state.uri,
+            image = shown?.takeIf { photoReady }?.image,
+            viewer = photoViewport,
+            atFit = scale <= 1.001f && !animating && dragFraction == 0f && !state.missing && !state.isDeleting,
+            duration = photoMotionDuration,
+        )
+        onBack()
+    }
+    BackHandler(enabled = photoMotion?.hasGalleryOrigin == true && !shareOptions && !verificationDetails && deletion.count == 0) { navigateBack() }
+    val allowFlip = !leaving && photoMotion?.hidesViewer(state.uri) != true && !animating && committedFrom == null && returnJob == null && !state.isLoading &&
         (shown == null || shown?.uri == state.uri) && scale <= 1.001f && !state.isDeleting &&
         deletion.count == 0 && !sharing && !shareOptions && !verificationDetails
 
@@ -275,6 +305,7 @@ fun PhotoViewerScreen(
                     )
                 } else Modifier,
             )
+            .graphicsLayer { alpha = if (photoMotion?.hidesViewer(state.uri) == true) 0f else 1f }
             .background(Color.Black)
             .clickable(
                 interactionSource = interaction,
@@ -283,7 +314,10 @@ fun PhotoViewerScreen(
             )
     ) {
         BoxWithConstraints(
-            modifier = Modifier.fillMaxSize().clipToBounds(),
+            modifier = Modifier.fillMaxSize().clipToBounds().onGloballyPositioned {
+                val p = it.positionInRoot()
+                photoViewport = Rect(p.x, p.y, p.x + it.size.width, p.y + it.size.height)
+            },
             contentAlignment = Alignment.Center,
         ) {
             val sampleScale = if (scale > 1.2f) 1.65f else 1f
@@ -384,7 +418,13 @@ fun PhotoViewerScreen(
                 )
             }
             when {
-                (state.isLoading || !decoded.finished) && !photoReady -> CircularProgressIndicator()
+                (state.isLoading || !decoded.finished) && !photoReady -> {
+                    val placeholder = photoMotion?.openingPlaceholder(state.uri)?.takeIf { frame == null }
+                    if (placeholder != null) {
+                        Image(bitmap = placeholder, contentDescription = null,
+                            contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                    } else CircularProgressIndicator()
+                }
                 decoded.finished && bitmap == null && !state.isLoading -> Text("照片已移除或暂时无法读取", color = Color.White)
             }
         }
@@ -402,7 +442,7 @@ fun PhotoViewerScreen(
                 WmIconButton(
                     icon = painterResource(R.drawable.ic_ui_back),
                     contentDescription = "返回",
-                    onClick = onBack,
+                    onClick = ::navigateBack,
                     tint = Color.White,
                 )
                 Spacer(Modifier.weight(1f))
@@ -414,7 +454,10 @@ fun PhotoViewerScreen(
                     icon = painterResource(R.drawable.ic_ui_edit),
                     contentDescription = "标注照片",
                     enabled = photoReady && !animating && !state.isDeleting && deletion.count == 0 && !sharing,
-                    onClick = { viewModel.sharePath(state.uri)?.let { onOpenMarkup(state.uri) } },
+                    onClick = { viewModel.sharePath(state.uri)?.let {
+                        photoMotion?.reset()
+                        onOpenMarkup(state.uri)
+                    } },
                     tint = Color.White,
                 )
                 WmIconButton(

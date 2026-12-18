@@ -1,6 +1,10 @@
 package com.watermark.camera.ui.gallery
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
@@ -48,6 +52,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.AlertDialog
 import kotlinx.coroutines.CancellationException
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -56,6 +61,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -105,6 +114,10 @@ fun GalleryScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val feedback = rememberFeedbackState()
+    val photoMotion = LocalGalleryPhotoMotion.current
+    val enabled by rememberUpdatedState(WmTheme.motion.long > 0)
+    val tileBounds = remember { mutableMapOf<String, GalleryTileBounds>() }
+    var visibleGrid by remember { mutableStateOf(Rect.Zero) }
     val viewerCallback by rememberUpdatedState(onOpenViewer)
     val dateFilter by rememberUpdatedState(state.dateFilter)
     val projectId by rememberUpdatedState(state.projectId)
@@ -134,12 +147,18 @@ fun GalleryScreen(
     val confirmed = state.selectedUris
     val deletion = androidx.compose.runtime.key(confirmed) { rememberDeleteRequest() }
     val gridState = rememberLazyGridState()
+    val closingUri = photoMotion?.closingUri
+    LaunchedEffect(closingUri, state.items, state.isLoading) {
+        if (closingUri != null && !state.isLoading && state.items.none { it.uri == closingUri }) photoMotion?.reset()
+    }
+    var openingViewer by remember { mutableStateOf(false) }
     val density = LocalDensity.current
     var selectionHeightPx by remember { mutableIntStateOf(0) }
     val selectionHeight = if (state.selectionMode && selectionHeightPx > 0) {
         with(density) { selectionHeightPx.toDp() }
     } else if (state.selectionMode) 88.dp else 0.dp
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        openingViewer = false
         consumeDeletedUri()?.let(viewModel::onViewerDeleted)
         viewModel.refresh()
     }
@@ -149,7 +168,17 @@ fun GalleryScreen(
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
             when (event) {
-                is GalleryUiEvent.OpenViewer -> viewerCallback(event.uri, dateFilter, projectId)
+                is GalleryUiEvent.OpenViewer -> {
+                    if (openingViewer) return@collect
+                    openingViewer = true
+                    val visibleKeys = gridState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet()
+                    val inViewport = tileBounds.filterValues { tile ->
+                        visibleGrid.contains(tile.rect.topLeft) &&
+                            visibleGrid.right >= tile.rect.right && visibleGrid.bottom >= tile.rect.bottom
+                    }
+                    photoMotion?.prepare(event.uri, inViewport, visibleKeys, enabled && !gridState.isScrollInProgress)
+                    viewerCallback(event.uri, dateFilter, projectId)
+                }
                 is GalleryUiEvent.SendToCollage -> onSendToCollage(event.uris)
                 is GalleryUiEvent.Message ->
                     if (event.isError) feedback.error(event.text) else feedback.show(event.text)
@@ -157,7 +186,15 @@ fun GalleryScreen(
         }
     }
 
-    LaunchedEffect(state.dateFilter, state.projectId) { gridState.scrollToItem(0) }
+    var lastFilter by rememberSaveable { mutableStateOf(state.dateFilter.name) }
+    var lastProject by rememberSaveable { mutableStateOf(state.projectId) }
+    LaunchedEffect(state.dateFilter, state.projectId) {
+        if (lastFilter != state.dateFilter.name || lastProject != state.projectId) {
+            lastFilter = state.dateFilter.name
+            lastProject = state.projectId
+            gridState.scrollToItem(0)
+        }
+    }
 
     LaunchedEffect(gridState, state.hasMore, state.isLoading) {
         snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
@@ -234,7 +271,9 @@ fun GalleryScreen(
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(state.columns),
                         state = gridState,
-                        modifier = Modifier.fillMaxSize().dragSelectPhotos(gridState, viewModel),
+                        modifier = Modifier.fillMaxSize()
+                            .onGloballyPositioned { visibleGrid = it.boundsInRoot() }
+                            .dragSelectPhotos(gridState, viewModel),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(
                             bottom = selectionHeight,
                         ),
@@ -254,6 +293,13 @@ fun GalleryScreen(
                                     }
                                 },
                                 onSelect = { viewModel.enterSelection(item.uri) },
+                                onThumbnailBounds = { bounds ->
+                                    if (bounds == null) tileBounds.remove(item.uri)
+                                    else {
+                                        tileBounds[item.uri] = bounds
+                                        photoMotion?.validateClosingTile(item.uri, bounds.clipped)
+                                    }
+                                },
                             )
                         }
                         if (state.isLoadingMore) {
@@ -341,12 +387,33 @@ private fun PhotoCell(
     selected: Boolean,
     onClick: () -> Unit,
     onSelect: () -> Unit,
+    onThumbnailBounds: (GalleryTileBounds?) -> Unit,
 ) {
     val colors = WmTheme.colors
+    val movingPhoto = LocalGalleryPhotoMotion.current?.leg?.uri == item.uri
+    val markDuration = WmTheme.motion.short
+    val markProgress by animateFloatAsState(
+        if (selected) 1f else 0f,
+        animationSpec = if (markDuration == 0) snap() else tween(markDuration, easing = FastOutSlowInEasing),
+        label = "Gallery selection",
+    )
     val bitmap = rememberPhotoThumbnail(item.filePath)
+    val image = remember(bitmap) { bitmap?.asImageBitmap() }
+    val reportBounds by rememberUpdatedState(onThumbnailBounds)
+    val geometry = remember(item.uri) { GalleryTileGeometry() }
+    DisposableEffect(item.uri, image) {
+        reportBounds(geometry.withImage(image))
+        onDispose { reportBounds(null) }
+    }
     Box(
         modifier = Modifier
             .aspectRatio(1f)
+            .onGloballyPositioned { coordinates ->
+                val p = coordinates.positionInRoot()
+                geometry.rect = Rect(p.x, p.y, p.x + coordinates.size.width, p.y + coordinates.size.height)
+                geometry.clipped = coordinates.boundsInRoot()
+                reportBounds(geometry.withImage(image))
+            }
             .background(colors.surfaceRaised)
             .clickable(onClick = onClick)
             .semantics(mergeDescendants = true) {
@@ -358,27 +425,32 @@ private fun PhotoCell(
                 }
             },
     ) {
-        if (bitmap != null) {
+        if (image != null && !movingPhoto) {
             Image(
-                bitmap = bitmap.asImageBitmap(),
+                bitmap = image,
                 contentDescription = null,
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
         }
         if (selectionMode) {
-            if (selected) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
-                )
+            val tint = MaterialTheme.colorScheme.primary
+            Canvas(Modifier.fillMaxSize()) {
+                drawRect(tint.copy(alpha = markProgress * 0.28f))
             }
             Canvas(Modifier.align(Alignment.TopEnd).padding(WmSpace.x1).size(WmSize.iconBadge + 6.dp)) {
-                drawPhotoSelectionMarker(center, size.minDimension / 2f, checked = selected)
+                drawPhotoSelectionMarker(center, size.minDimension / 2f, checked = selected, progress = markProgress)
             }
         }
     }
+}
+
+/** Do not invalidate composition on every scrolling pixel. */
+private class GalleryTileGeometry {
+    var rect = Rect.Zero
+    var clipped = Rect.Zero
+    fun withImage(image: androidx.compose.ui.graphics.ImageBitmap?) =
+        image?.takeIf { rect.width > 0 && rect.height > 0 }?.let { GalleryTileBounds(rect, clipped, it) }
 }
 
 @Composable

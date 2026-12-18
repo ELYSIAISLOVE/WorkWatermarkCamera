@@ -43,6 +43,7 @@ import com.watermark.camera.ui.design.components.WmTopBar
 import com.watermark.camera.ui.design.components.WmSheetHandle
 import com.watermark.camera.ui.design.tokens.WmSize
 import com.watermark.camera.ui.design.tokens.WmTypography
+import com.watermark.camera.ui.design.motion.rememberWmMotionSpecs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
@@ -72,8 +73,10 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
     }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
     var previewEpoch by remember { mutableIntStateOf(0) }
+    val motion = rememberWmMotionSpecs()
+    var finishedDrop by remember { mutableStateOf<CollageDropFeedback?>(null) }
     var undoOrder by remember { mutableStateOf<CollageOrderUndo?>(null) }
-    var pendingDrop by remember { mutableStateOf<Pair<CollageDropFeedback, CollageOrderUndo>?>(null) }
+    var pendingDrop by remember { mutableStateOf<CollagePendingDrop?>(null) }
     var previewWidth by remember { mutableIntStateOf(0) }
     var workspaceSize by remember { mutableStateOf(IntSize.Zero) }
     // A photo can be removed in the system gallery while this draft is in the background.
@@ -141,14 +144,29 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
     }
     val currentPreview = preview?.takeIf { it.first == previewKey }?.second
     val result = currentPreview?.getOrNull()
+    val observedDrop = pendingDrop
+    val activeDrop = observedDrop?.takeIf { state.photoPaths == it.order.after &&
+        it.previewKey == listOf(state.template, state.frame, state.turns, state.resumePrompt,
+            previewEpoch, previewWidth, state.heading, state.spacingDp, state.cornerDp) }
     val visiblePreview = if (state.photoPaths.isNotEmpty() && !state.resumePrompt) {
-        result?.let { state.photoPaths to it } ?: lastGoodPreview
+        activeDrop?.previous?.takeIf { currentPreview?.isFailure != true }
+            ?: result?.let { state.photoPaths to it } ?: lastGoodPreview
     } else null
-    val shownDrop = pendingDrop?.takeIf { (_, order) ->
-        currentPreview == null && state.photoPaths == order.after && visiblePreview?.first == order.before
-    }?.first
-    LaunchedEffect(state.photoPaths, currentPreview) {
-        if (currentPreview != null) pendingDrop = null
+    val shownDrop = activeDrop?.feedback?.takeIf { currentPreview?.isFailure != true }
+    LaunchedEffect(observedDrop, activeDrop, currentPreview, finishedDrop) {
+        if (observedDrop != null && pendingDrop === observedDrop &&
+            (activeDrop == null || currentPreview?.isFailure == true ||
+                (result != null && finishedDrop === activeDrop.feedback))) pendingDrop = null
+    }
+    LaunchedEffect(activeDrop) {
+        if (activeDrop != null) {
+            // If there is no new raster (or the motion is interrupted), leave a usable
+            // last-good preview. Saving still requires the matching current render.
+            delay(2_500)
+            if (pendingDrop === activeDrop) pendingDrop = null
+        }
+    }
+    LaunchedEffect(state.photoPaths) {
         if (undoOrder?.after != state.photoPaths) undoOrder = null
     }
     GuidedContent(guideStep, onNext = {
@@ -206,15 +224,22 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
                 if (visiblePreview != null) {
                     val (displayedPaths, displayedResult) = visiblePreview
                     CollageWorkspace(displayedResult, displayedPaths, selectedPath,
-                        enabled = !busy && result != null && guideStep == null && activeSheet == null && !discard,
+                        enabled = !busy && shownDrop == null && result != null && guideStep == null && activeSheet == null && !discard,
                         onSelect = viewModel::select,
                         onMove = { drop ->
                             viewModel.movePhoto(drop.source, drop.target)?.let { order ->
-                                pendingDrop = drop to order
+                                finishedDrop = null
+                                pendingDrop = if (motion.medium > 0) CollagePendingDrop(
+                                    drop, order, displayedPaths to displayedResult,
+                                    listOf(state.template, state.frame, state.turns, state.resumePrompt,
+                                        previewEpoch, previewWidth, state.heading, state.spacingDp, state.cornerDp),
+                                ) else null
                                 undoOrder = order
                             }
                         },
                         pendingDrop = shownDrop,
+                        animateGrid = state.template == CollageTemplate.Grid9,
+                        onDropAnimationFinished = { finishedDrop = it },
                         modifier = Modifier.fillMaxSize())
                     if (currentPreview?.isFailure == true) {
                         Column(
@@ -266,7 +291,7 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
                             state.isImporting -> "读取中…"
                             else -> "保存拼图"
                         }, onClick = { message = null; viewModel.generate() },
-                            enabled = state.canGenerate && result?.missing?.isEmpty() == true && !state.resumePrompt,
+                            enabled = state.canGenerate && result?.missing?.isEmpty() == true && !state.resumePrompt && shownDrop == null,
                             icon = painterResource(R.drawable.ic_ui_save),
                             busy = busy, modifier = modifier.guideTarget(CollageGuideStep.SAVE))
                     }
@@ -343,3 +368,11 @@ fun CollageScreen(onBack: () -> Unit, onOpenResult: (String) -> Unit, viewModel:
         dismissButton = { WmActionButton("取消", R.drawable.ic_ui_close, { discard = false }) },
     )
 }
+
+
+private data class CollagePendingDrop(
+    val feedback: CollageDropFeedback,
+    val order: CollageOrderUndo,
+    val previous: Pair<List<String>, SheetResult>,
+    val previewKey: List<Any>,
+)

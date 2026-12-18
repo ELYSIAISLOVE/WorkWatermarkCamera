@@ -33,19 +33,43 @@ import java.util.concurrent.TimeUnit
 
 @Config(sdk = [27], application = WatermarkCameraApp::class, qualifiers = "w360dp-h640dp-port-mdpi")
 class CollageGuideDragHostTest : CollageGuideHostBase() {
-    @Test fun longPressDragAndCancelThroughPointerInput() {
+    @Test fun longPressDragAndCancelThroughPointerInput() = exerciseDrag(grid = false)
+
+    @Test fun nineGridDragCanCrossRowsAndReverse() = exerciseDrag(grid = true)
+
+    private fun exerciseDrag(grid: Boolean) {
         val left = CollageRect(0f, 0f, .45f, 1f)
         val right = CollageRect(.55f, 0f, 1f, 1f)
         val sheet = Bitmap.createBitmap(360, 360, Bitmap.Config.ARGB_8888)
+        val slots = if (grid) List(9) { index ->
+            val (x, y) = index % 3 * .35f to index / 3 / 3f
+            val cell = CollageRect(x, y, x + .3f, y + 1f / 3)
+            SheetSlot(cell, cell)
+        } else listOf(SheetSlot(left, left), SheetSlot(right, right))
         Canvas(sheet).apply {
             drawColor(0xFFF6F6F6.toInt())
-            val paint = Paint()
-            paint.color = 0xFF467488.toInt()
-            drawRect(0f, 0f, 162f, 360f, paint)
-            paint.color = 0xFF9C7651.toInt()
-            drawRect(198f, 0f, 360f, 360f, paint)
+            val palette = intArrayOf(0xFF476A83.toInt(), 0xFF9C5D3F.toInt(), 0xFF385F61.toInt(),
+                0xFF574671.toInt(), 0xFF597558.toInt(), 0xFF7C5258.toInt(),
+                0xFF616D9B.toInt(), 0xFF937029.toInt(), 0xFF267386.toInt())
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 36f; textAlign = Paint.Align.CENTER }
+            slots.forEachIndexed { index, slot ->
+                val (l, t, r, b) = slot.photo
+                paint.color = palette[index]
+                drawRect(l * width, t * height, r * width, b * height, paint)
+                if (grid) {
+                    paint.color = 0xFFF9F7F3.toInt()
+                    drawText((index + 1).toString(), (l + r) * width / 2f, (t + b) * height / 2f + 12f, paint)
+                }
+            }
         }
-        val result = SheetResult(sheet, emptySet(), listOf(SheetSlot(left, left), SheetSlot(right, right)))
+        val paths = if (grid) (1..9).map(Int::toString) else listOf("first", "second")
+        val source = if (grid) "2" else "first"
+        val wanted = if (grid) "3" else "second"
+        val startX = if (grid) 180f else 70f
+        val startY = if (grid) 200f else 320f
+        val endX = if (grid) 301f else 270f
+        val gap = if (grid) 243f else 185f
+        val result = SheetResult(sheet, emptySet(), slots)
         val selected = mutableListOf<String>()
         val drops = mutableListOf<CollageDropFeedback>()
         Robolectric.buildActivity(MainActivity::class.java).create().use { holder ->
@@ -57,7 +81,8 @@ class CollageGuideDragHostTest : CollageGuideHostBase() {
             activity.setContent {
                 CompositionLocalProvider(LocalDensity provides Density(1f), LocalConfiguration provides config) {
                     WmTheme {
-                        CollageWorkspace(result, listOf("first", "second"), null, true,
+                        CollageWorkspace(result, paths, null, true,
+                            animateGrid = grid,
                             onSelect = { selected.add(it) }, onMove = { drops.add(it) }, modifier = Modifier.fillMaxSize())
                     }
                 }
@@ -72,7 +97,7 @@ class CollageGuideDragHostTest : CollageGuideHostBase() {
                 Snapshot.sendApplyNotifications()
                 looper.idleFor(milliseconds, TimeUnit.MILLISECONDS)
             }
-            fun touch(action: Int, start: Long, x: Float, y: Float = 320f) {
+            fun touch(action: Int, start: Long, x: Float, y: Float = startY) {
                 val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, x, y, 0)
                 event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
                 try {
@@ -116,7 +141,7 @@ class CollageGuideDragHostTest : CollageGuideHostBase() {
                 }
             }
             fun down(): Long = SystemClock.uptimeMillis().also {
-                touch(MotionEvent.ACTION_DOWN, it, 70f)
+                touch(MotionEvent.ACTION_DOWN, it, startX)
                 repeat(48) {
                     frame(32)
                     Thread.sleep(16)
@@ -124,21 +149,29 @@ class CollageGuideDragHostTest : CollageGuideHostBase() {
             }
             repeat(16) { frame(33); Thread.sleep(16) }
             var started = down()
-            record("collage-hold-before-release")
-            touch(MotionEvent.ACTION_UP, started, 70f)
-            assertEquals(listOf("first"), selected)
+            record("${if (grid) "grid-" else ""}collage-hold-before-release")
+            touch(MotionEvent.ACTION_UP, started, startX)
+            assertEquals(listOf(source), selected)
             assertTrue(drops.isEmpty())
 
             started = down()
-            record("collage-grip")
-            touch(MotionEvent.ACTION_MOVE, started, 270f)
-            record("collage-insertion")
-            touch(MotionEvent.ACTION_UP, started, 270f)
-            assertEquals(listOf("first" to "second"), drops.map { it.source to it.target })
+            record("${if (grid) "grid-" else ""}collage-grip")
+            if (grid) {
+                touch(MotionEvent.ACTION_MOVE, started, 180f, 320f)
+                record("grid-collage-cross-row")
+            }
+            touch(MotionEvent.ACTION_MOVE, started, endX)
+            record("${if (grid) "grid-" else ""}collage-insertion")
+            touch(MotionEvent.ACTION_UP, started, endX)
+            assertEquals(listOf(source to wanted), drops.map { it.source to it.target })
+            if (grid) {
+                val grip = requireNotNull(drops.single().lastGrip)
+                assertTrue(grip.width > 100f && grip.height > 110f)
+            }
 
             started = down()
-            touch(MotionEvent.ACTION_MOVE, started, 185f) // the gap is not a slot
-            touch(MotionEvent.ACTION_UP, started, 185f)
+            touch(MotionEvent.ACTION_MOVE, started, gap) // the gap is not a slot
+            touch(MotionEvent.ACTION_UP, started, gap)
             started = down()
             touch(MotionEvent.ACTION_MOVE, started, 270f)
             touch(MotionEvent.ACTION_CANCEL, started, 270f)

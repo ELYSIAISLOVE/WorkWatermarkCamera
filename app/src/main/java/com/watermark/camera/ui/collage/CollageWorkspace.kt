@@ -1,7 +1,10 @@
 package com.watermark.camera.ui.collage
 
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateOffsetAsState
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -22,6 +25,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -41,6 +46,7 @@ import kotlin.math.roundToInt
 
 internal data class CollageDropFeedback(
     val source: String, val target: String, val finger: Offset, val viewport: IntSize,
+    val lastGrip: CollageRect? = null,
 )
 
 /** The displayed raster and touch geometry come from the same sheet renderer. */
@@ -53,13 +59,18 @@ internal fun CollageWorkspace(
     onSelect: (String) -> Unit,
     onMove: (CollageDropFeedback) -> Unit,
     pendingDrop: CollageDropFeedback? = null,
+    animateGrid: Boolean = false,
+    onDropAnimationFinished: (CollageDropFeedback) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val scroll = rememberScrollState()
+    val finishDrop by rememberUpdatedState(onDropAnimationFinished)
     val select by rememberUpdatedState(onSelect)
     val move by rememberUpdatedState(onMove)
     var source by remember(result, enabled) { mutableIntStateOf(-1) }
     var finger by remember(result, enabled) { mutableStateOf(Offset.Zero) }
+    var grabbedAt by remember(result, enabled) { mutableStateOf(Offset.Zero) }
+    var grabScroll by remember(result, enabled) { mutableIntStateOf(0) }
     var moving by remember(result, enabled) { mutableStateOf(false) }
     var target by remember(result, enabled) { mutableIntStateOf(-1) }
     var ghostAbove by remember(result, enabled) { mutableStateOf(true) }
@@ -68,10 +79,18 @@ internal fun CollageWorkspace(
     val lift by animateFloatAsState(if (source >= 0) 1f else 0f,
         if (motion.short > 0) tween(motion.short, easing = FastOutSlowInEasing) else snap(),
         label = "collage lift")
-    val settling by animateFloatAsState(if (pendingDrop != null) 1f else 0f,
-        if (motion.medium > 0) tween(motion.medium, easing = FastOutSlowInEasing) else snap(),
-        label = "collage drop")
+    // Each drop starts from its own grip pose. Re-grabbing immediately cannot
+    // inherit the previous drop's spring fraction while it returns to zero.
+    val settleAnimation = remember(pendingDrop) { Animatable(0f) }
+    val settling by settleAnimation.asState()
+    LaunchedEffect(pendingDrop, motion.medium) {
+        val drop = pendingDrop ?: return@LaunchedEffect
+        if (motion.medium > 0) settleAnimation.animateTo(1f, tween(motion.medium, easing = DragMotionEasing))
+        else settleAnimation.snapTo(1f)
+        finishDrop(drop)
+    }
     val image = remember(result.bitmap) { result.bitmap.asImageBitmap() }
+    val grid = animateGrid && remember(result) { canAnimateGridReorder(result.slots, result.missing) }
     val accent = WmTheme.colors.primary
     BoxWithConstraints(modifier.background(WmTheme.colors.surfaceVariant).clipToBounds()) {
         val ratio = image.width.toFloat() / image.height
@@ -92,6 +111,22 @@ internal fun CollageWorkspace(
         val x = ((constraints.maxWidth - widthPx) / 2f).roundToInt().toFloat()
         val y = with(density) { topPadding.roundToPx().toFloat() }
 
+        fun screenRect(rect: CollageRect, scrollOffset: Int = 0): CollageRect =
+            CollageRect(x + rect.left * widthPx, y + rect.top * heightPx - scrollOffset,
+                x + rect.right * widthPx, y + rect.bottom * heightPx - scrollOffset)
+
+        fun gripRect(index: Int, pointer: Offset, amount: Float): CollageRect? {
+            val normal = result.slots.getOrNull(index)?.photo?.let { screenRect(it, grabScroll) } ?: return null
+            val maxWidth = viewport.width * .66f
+            val maxHeight = viewport.height * .60f
+            val scale = 1f + (minOf(1.035f, maxWidth / normal.width, maxHeight / normal.height) - 1f) * amount
+            val fromX = (grabbedAt.x - normal.left).coerceIn(0f, normal.width)
+            val fromY = (grabbedAt.y - normal.top).coerceIn(0f, normal.height)
+            val left = pointer.x - fromX * scale
+            val top = pointer.y - fromY * scale
+            return CollageRect(left, top, left + normal.width * scale, top + normal.height * scale)
+        }
+
         fun slotAt(p: Offset, imageOnly: Boolean): Int {
             val sx = (p.x - x) / widthPx
             val sy = (p.y - y + scroll.value) / heightPx
@@ -100,8 +135,20 @@ internal fun CollageWorkspace(
         val edge = minOf(with(density) { 54.dp.toPx() }, viewportHeight / 4f)
         val maxSpeed = with(density) { 460.dp.toPx() }
         fun updateTarget() {
-            target = if (moving && finger.x >= 0 && finger.x < viewport.width &&
-                finger.y >= 0 && finger.y < viewport.height) slotAt(finger, imageOnly = false) else -1
+            if (!moving || finger.x < 0 || finger.x >= viewport.width || finger.y < 0 || finger.y >= viewport.height) {
+                target = -1
+                return
+            }
+            val next = slotAt(finger, imageOnly = false)
+            if (!grid || target < 0 || next == target) {
+                target = next
+            } else if (next >= 0) {
+                val candidate = result.slots[next].slot
+                val inset = with(density) { 7.dp.toPx() }
+                if (candidate.acceptsTarget((finger.x - x) / widthPx, (finger.y - y + scroll.value) / heightPx,
+                        inset / widthPx, inset / heightPx)) target = next
+            }
+
         }
         val inScrollZone by remember(result, enabled, viewportHeight, edge) {
             derivedStateOf {
@@ -126,7 +173,7 @@ internal fun CollageWorkspace(
             }
         }
         val gestures = if (!enabled) Modifier else Modifier
-            .pointerInput(result, paths, viewport, x, y, widthPx, heightPx, view) {
+            .pointerInput(result, paths, viewport, x, y, widthPx, heightPx, view, grid) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val index = slotAt(down.position, imageOnly = true)
@@ -142,6 +189,8 @@ internal fun CollageWorkspace(
                     try {
                         source = index
                         finger = held.position
+                        grabbedAt = held.position
+                        grabScroll = scroll.value
                         ghostAbove = finger.y >= threshold
                         Haptics.clockTick(view)
                         held.consume()
@@ -157,8 +206,9 @@ internal fun CollageWorkspace(
                             change.consume()
                             if (!change.pressed) {
                                 if (moving) {
-                                    paths.getOrNull(target)?.takeIf { it != from }?.let {
-                                        move(CollageDropFeedback(from, it, finger, viewport))
+                                    paths.getOrNull(target)?.takeIf { it != from && slotAt(finger, imageOnly = false) == target }?.let {
+                                        move(CollageDropFeedback(from, it, finger, viewport,
+                                            if (grid) gripRect(index, finger, lift) else null))
                                     }
                                 } else if (slotAt(finger, imageOnly = false) == index) select(from)
                                 break
@@ -173,6 +223,22 @@ internal fun CollageWorkspace(
             }
         val feedbackTarget = if (source >= 0) target else pendingTarget
         val feedbackSource = if (source >= 0) source else pendingSource
+        val drawGrid = grid && feedbackSource >= 0
+        val animatedOrder = remember(drawGrid, feedbackSource, feedbackTarget, paths) {
+            if (drawGrid && feedbackTarget >= 0)
+                moveCollagePhoto(paths, paths[feedbackSource], paths[feedbackTarget]) else paths
+        }
+        val neighborOffsets = if (grid) paths.mapIndexed { index, path ->
+            key(path) {
+                val from = result.slots.getOrNull(index)?.photo
+                val to = result.slots.getOrNull(animatedOrder.indexOf(path))?.photo
+                val delta = if (from != null && to != null)
+                    Offset((to.left - from.left) * widthPx, (to.top - from.top) * heightPx) else Offset.Zero
+                animateOffsetAsState(delta,
+                    if (motion.medium > 0) tween(motion.medium, easing = DragMotionEasing) else snap(),
+                    label = "collage neighbor")
+            }
+        } else emptyList()
         Box(Modifier.fillMaxSize().then(gestures)) {
             Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(top = topPadding),
                 horizontalAlignment = Alignment.CenterHorizontally) {
@@ -185,7 +251,27 @@ internal fun CollageWorkspace(
                             if (shade > 0f) drawRect(accent.copy(alpha = shade), pos, area)
                             drawRect(accent.copy(alpha = alpha), pos, area, style = Stroke(stroke))
                         }
-                        result.slots.getOrNull(selected?.let(paths::indexOf) ?: -1)?.let {
+                        if (drawGrid) {
+                            // Cover only old photo pixels before compositing crop layers. The
+                            // actual paper, gutter and photo bounds are never regenerated.
+                            val holder = Color(0xFFDDD8CF)
+                            fun rectFor(rect: CollageRect) = CollageRect(rect.left * size.width,
+                                rect.top * size.height, rect.right * size.width, rect.bottom * size.height)
+                            result.slots.forEachIndexed { index, slot ->
+                                val delta = neighborOffsets[index].value
+                                if (index == feedbackSource || delta != Offset.Zero || animatedOrder[index] != paths[index]) {
+                                    val rect = rectFor(slot.photo)
+                                    drawRect(holder, Offset(rect.left, rect.top), Size(rect.width, rect.height))
+                                }
+                            }
+                            result.slots.forEachIndexed { index, slot ->
+                                val delta = neighborOffsets[index].value
+                                if (index != feedbackSource && (delta != Offset.Zero || animatedOrder[index] != paths[index])) {
+                                    drawCollageCrop(image, slot.photo, rectFor(slot.photo).shift(delta.x, delta.y))
+                                }
+                            }
+                        }
+                        if (!drawGrid) result.slots.getOrNull(selected?.let(paths::indexOf) ?: -1)?.let {
                             outline(it.photo, 2.dp.toPx(), .9f)
                             val r = minOf(10.dp.toPx(), (it.photo.right - it.photo.left) * size.width / 4f,
                                 (it.photo.bottom - it.photo.top) * size.height / 4f)
@@ -195,8 +281,8 @@ internal fun CollageWorkspace(
                                 drawPhotoSelectionMarker(center, r, checked = true)
                             }
                         }
-                        result.slots.getOrNull(source)?.let { outline(it.photo, 2.dp.toPx(), .95f, .12f) }
-                        if (feedbackTarget != feedbackSource) result.slots.getOrNull(feedbackTarget)?.let {
+                        if (!drawGrid) result.slots.getOrNull(source)?.let { outline(it.photo, 2.dp.toPx(), .95f, .12f) }
+                        if (!drawGrid && feedbackTarget != feedbackSource) result.slots.getOrNull(feedbackTarget)?.let {
                             val next = it.slot
                             val first = result.slots.getOrNull(feedbackSource)?.slot ?: next
                             val sameRow = maxOf(first.top, next.top) < minOf(first.bottom, next.bottom)
@@ -217,6 +303,26 @@ internal fun CollageWorkspace(
             }
             Canvas(Modifier.fillMaxSize()) {
                 val photo = result.slots.getOrNull(feedbackSource)?.photo ?: return@Canvas
+                if (drawGrid) {
+                    val destination = when {
+                        waiting?.lastGrip != null -> {
+                            val finalSlot = result.slots.getOrNull(pendingTarget)?.photo
+                            waiting.lastGrip.interpolate(
+                                finalSlot?.let { screenRect(it, scroll.value) } ?: waiting.lastGrip, settling)
+                        }
+                        else -> gripRect(feedbackSource, finger, lift)
+                    } ?: return@Canvas
+                    if (motion.medium > 0) {
+                        val elevation = 3.dp.toPx() * lift * (1f - settling)
+                        if (elevation > 0f) drawRect(Color.Black.copy(alpha = .16f),
+                            Offset(destination.left + elevation, destination.top + elevation),
+                            Size(destination.width, destination.height))
+                    }
+                    drawCollageCrop(image, photo, destination)
+                    drawRect(accent.copy(alpha = 1f - settling), Offset(destination.left, destination.top),
+                        Size(destination.width, destination.height), style = Stroke(2.dp.toPx()))
+                    return@Canvas
+                }
                 val srcX = (photo.left * image.width).roundToInt().coerceIn(0, image.width - 1)
                 val srcY = (photo.top * image.height).roundToInt().coerceIn(0, image.height - 1)
                 val srcW = ((photo.right - photo.left) * image.width).roundToInt().coerceIn(1, image.width - srcX)
@@ -242,7 +348,7 @@ internal fun CollageWorkspace(
                 drawRect(accent, Offset(dst.x.toFloat(), dst.y.toFloat()), Size(w.toFloat(), h.toFloat()), style = Stroke(2.dp.toPx()))
             }
             // This small status overlay never changes the preview's measured height.
-            if (feedbackSource >= 0 && feedbackTarget >= 0 && feedbackTarget != feedbackSource) {
+            if (!drawGrid && feedbackSource >= 0 && feedbackTarget >= 0 && feedbackTarget != feedbackSource) {
                 Text("第 ${feedbackSource + 1} 张 → 第 ${feedbackTarget + 1} 张",
                     color = WmTheme.colors.onSurface,
                     modifier = Modifier.align(Alignment.TopCenter).padding(6.dp)
@@ -250,4 +356,19 @@ internal fun CollageWorkspace(
             }
         }
     }
+}
+
+
+private val DragMotionEasing = CubicBezierEasing(.2f, 0f, 0f, 1f)
+
+private fun DrawScope.drawCollageCrop(
+    image: androidx.compose.ui.graphics.ImageBitmap, source: CollageRect, destination: CollageRect,
+) {
+    val sx = (source.left * image.width).roundToInt().coerceIn(0, image.width - 1)
+    val sy = (source.top * image.height).roundToInt().coerceIn(0, image.height - 1)
+    val right = (source.right * image.width).roundToInt().coerceIn(sx + 1, image.width)
+    val bottom = (source.bottom * image.height).roundToInt().coerceIn(sy + 1, image.height)
+    drawImage(image, IntOffset(sx, sy), IntSize(right - sx, bottom - sy),
+        IntOffset(destination.left.roundToInt(), destination.top.roundToInt()),
+        IntSize(destination.width.roundToInt().coerceAtLeast(1), destination.height.roundToInt().coerceAtLeast(1)))
 }

@@ -2,10 +2,12 @@ package com.watermark.camera.data.material
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
+import android.os.Environment
 import com.watermark.camera.data.collage.CollageFrame
 import com.watermark.camera.data.collage.CollageHeading
 import com.watermark.camera.data.collage.CollageTemplate
@@ -13,8 +15,11 @@ import com.watermark.camera.data.collage.drawCollageFrameThumbnail
 import com.watermark.camera.data.collage.renderCollageSheet
 import com.watermark.camera.data.model.WatermarkConfig
 import com.watermark.camera.data.model.WatermarkTemplate
+import com.watermark.camera.data.repository.PhotoMedia
+import com.watermark.camera.data.repository.StorageRepositoryImpl
 import com.watermark.camera.data.watermark.WatermarkRenderer
 import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,6 +30,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowEnvironment
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [27], application = Application::class)
@@ -124,6 +130,49 @@ class StationeryRasterTest {
             }
         } finally {
             photo.delete()
+        }
+    }
+
+    @Test fun paperStampStaysInsideItsBoundsAndSurvivesRealJpegSave() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val actual = backdrop("workbench")
+        val background = backdrop("workbench")
+        val storage = StorageRepositoryImpl(context, PhotoMedia(context))
+        ShadowEnvironment.setExternalStorageState(Environment.MEDIA_MOUNTED)
+        try {
+            for (opacity in listOf(.3f, 1f)) {
+                Canvas(actual).drawBitmap(background, 0f, 0f, null)
+                val metrics = requireNotNull(WatermarkRenderer(context).draw(Canvas(actual), 900f, 560f,
+                    WatermarkConfig(template = WatermarkTemplate.A3_PAPER, fontScale = 2.2f,
+                        projectName = "机房 A3", transparency = opacity), "北区设备间",
+                    timeMs = 1784515380000L, previewMode = false))
+                for (y in 0 until actual.height step 5) for (x in 0 until actual.width step 5) {
+                    if (x < metrics.left - 1 || x > metrics.left + metrics.width + 1 ||
+                        y < metrics.top - 1 || y > metrics.top + metrics.height + 1) {
+                        assertEquals(background.getPixel(x, y), actual.getPixel(x, y))
+                    }
+                }
+                val uri = storage.savePhoto(actual, "WM_${UUID.randomUUID()}.jpg", 82).getOrThrow()
+                val file = File(requireNotNull(uri.path))
+                try {
+                    val decoded = requireNotNull(BitmapFactory.decodeFile(file.path))
+                    try {
+                        assertEquals(actual.width, decoded.width)
+                        assertEquals(actual.height, decoded.height)
+                        val scaled = Bitmap.createScaledBitmap(decoded, 390, 243, true)
+                        try {
+                            val cx = ((metrics.left + metrics.width * .82f) * 390 / actual.width).toInt()
+                            val cy = ((metrics.top + metrics.height * .83f) * 243 / actual.height).toInt()
+                            val pixel = scaled.getPixel(cx, cy)
+                            // That part of the card is empty paper, not a dark scene pixel.
+                            assertTrue("Paper visible after JPEG and downsampling", ((pixel ushr 16) and 255) > 188)
+                        } finally { scaled.recycle() }
+                    } finally { decoded.recycle() }
+                } finally { file.delete() }
+            }
+        } finally {
+            actual.recycle()
+            background.recycle()
         }
     }
 

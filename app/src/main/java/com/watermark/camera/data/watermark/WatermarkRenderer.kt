@@ -437,6 +437,7 @@ class WatermarkRenderer(context: Context) {
                     WatermarkTemplate.A3_PAPER -> {
                         paperPaint.alpha = alpha(WHITE, .72f + .28f * opacity) ushr 24
                         canvas.drawRoundRect(rect, m.radius, m.radius, paperPaint)
+                        StationeryMaterial.drawPaperEdges(canvas, shape, rect, paperPaint.alpha)
                     }
                     WatermarkTemplate.A4_DOCUMENT -> {
                         shape.shader = StationeryMaterial.bluePaper(m.width, m.height)
@@ -458,16 +459,27 @@ class WatermarkRenderer(context: Context) {
                     shape.color = alpha(WHITE, .88f)
                     canvas.drawRect(0f, 0f, b * 1.12f, m.height, shape)
                     shape.shader = null
-                    line(b * 1.10f, 0f, b * 1.10f, m.height, 0x4F64442A, .04f)
+                    // Keep the contact shadow local to the binding, before all lettering.
+                    shape.color = -1
+                    shape.shader = LinearGradient(b * 1.08f, 0f, b * 1.38f, 0f,
+                        0x5464442A, 0x0064442A, Shader.TileMode.CLAMP)
+                    canvas.drawRect(b * 1.08f, 0f, b * 1.38f, m.height, shape)
+                    shape.shader = null
+                    line(b * 1.065f, b * .08f, b * 1.065f, m.height - b * .08f, 0x6FFFE7BC, .047f)
                     for (i in 0..2) {
                         val cx = b * .57f
                         val cy = m.height * (.24f + .26f * i)
-                        shape.color = 0xA9FBEDD4.toInt()
-                        canvas.drawCircle(cx, cy + b * .042f, b * .152f, shape)
-                        shape.color = 0xFF7D7264.toInt()
-                        canvas.drawCircle(cx, cy, b * .130f, shape)
-                        shape.color = 0xFF9C8D7B.toInt()
-                        canvas.drawCircle(cx, cy + b * .018f, b * .095f, shape)
+                        val rx = b * .18f
+                        val ry = b * .162f
+                        shape.color = 0x3D9A673D
+                        canvas.drawOval(cx - rx, cy - ry + b * .038f, cx + rx, cy + ry + b * .050f, shape)
+                        shape.color = 0xD5FFF0D1.toInt()
+                        canvas.drawOval(cx - rx * .96f, cy - ry * .89f, cx + rx * .96f, cy + ry * 1.13f, shape)
+                        shape.color = -1
+                        shape.shader = LinearGradient(cx, cy - ry, cx, cy + ry,
+                            0xFF554539.toInt(), 0xFF9F8A73.toInt(), Shader.TileMode.CLAMP)
+                        canvas.drawOval(cx - rx * .83f, cy - ry * .88f, cx + rx * .83f, cy + ry * .70f, shape)
+                        shape.shader = null
                     }
                     line(m.paddingH + b * .94f, layout.topBand, m.width - m.paddingH, layout.topBand, 0x97716654.toInt())
                 }

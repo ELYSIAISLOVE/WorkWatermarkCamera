@@ -15,7 +15,7 @@ android {
         applicationId "com.watermark.camera"
         minSdk min_sdk
         targetSdk target_sdk
-        versionCode 108
+        versionCode 109
         versionName "1.0.2"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -192,4 +192,13 @@ dependencies {
 // Hilt annotation processor options
 kapt {
     correctErrorTypes true
+}
+
+// Device-independent Compose interaction run, isolated from the renderer tests.
+if (providers.gradleProperty('cameraMotionUi').isPresent()) {
+    android.sourceSets.test.java.srcDir('src/testMotionUi/java')
+    tasks.withType(Test).configureEach {
+        filter.includeTestsMatching('com.watermark.camera.ui.camera.CameraMotion*HostTest')
+        forkEvery = 1
+    }
 }

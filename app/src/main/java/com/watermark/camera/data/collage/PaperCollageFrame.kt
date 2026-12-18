@@ -3,6 +3,7 @@ package com.watermark.camera.data.collage
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Paint
 import android.graphics.Typeface
@@ -73,6 +74,8 @@ internal fun drawPaperCollageFrame(
             canvas.drawRect(0f, 203f, width, pad + heading.height - 8f, paint)
             paint.shader = null
             paint.alpha = 255
+            StationeryMaterial.drawPaperEdges(canvas, paint, RectF(0f, 0f, width, total), 182)
+            drawPaperHeadLip(canvas, paint, width, pad, pad + heading.height - 9f)
             canvas.restoreToCount(saved)
             paint.color = muted
             paint.strokeWidth = 2f
@@ -109,6 +112,19 @@ internal fun drawPaperCollageFrame(
     if (blue) rule(floor + 10f, ink, 2f)
     paint.style = Paint.Style.FILL
     paint.textAlign = Paint.Align.LEFT
+}
+
+// The bottom of the title stock is a tiny cut edge, above the first photo, not a shadow over it.
+private fun drawPaperHeadLip(canvas: Canvas, paint: Paint, width: Float, pad: Float, y: Float) {
+    if (y <= 30f) return
+    paint.color = -1
+    paint.shader = LinearGradient(0f, y - 14f, 0f, y,
+        intArrayOf(0x009F8866, 0x319F8866, 0x589F8866), floatArrayOf(0f, .80f, 1f), Shader.TileMode.CLAMP)
+    canvas.drawRoundRect(pad / 2f, y - 14f, width - pad / 2f, y, 4f, 4f, paint)
+    paint.shader = null
+    paint.color = 0x8DFFFEF2.toInt()
+    paint.strokeWidth = 1.7f
+    canvas.drawLine(pad / 2f + 4f, y - 4f, width - pad / 2f - 4f, y - 4f, paint)
 }
 
 private fun drawSpiralMaterial(canvas: Canvas, p: Paint, w: Float, h: Float, inset: Float, header: Float, radius: Float) {

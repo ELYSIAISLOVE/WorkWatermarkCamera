@@ -16,16 +16,15 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import com.watermark.camera.ui.design.WmTheme
+import com.watermark.camera.ui.design.components.WmModalSheet
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -307,19 +306,12 @@ private fun WatermarkSheet(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val p = watermarkSheetPalette()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
+    WmModalSheet(
+        onDismiss = onDismiss,
         modifier = modifier,
-        sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        containerColor = p.panel,
-        contentColor = p.text,
-        tonalElevation = 0.dp,
-        dragHandle = {
-            Box(Modifier.padding(vertical = 10.dp).width(32.dp).height(4.dp)
-                .background(p.muted.copy(alpha = .6f), RoundedCornerShape(4.dp)))
-        },
+        surface = p.panel,
+        ink = p.text,
     ) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             Column(
