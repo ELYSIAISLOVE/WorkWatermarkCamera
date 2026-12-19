@@ -67,14 +67,34 @@ class SettingsThemeRevealHostTest {
                     n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true &&
                         n.config.getOrNull(SemanticsActions.OnClick) != null
                 }
-                repeat(12) { layout() }
+                fun awaitFrame(description: String, predicate: () -> Boolean) {
+                    repeat(150) {
+                        layout()
+                        if (predicate()) return
+                        // The host Compose frame executor also needs a real scheduling turn.
+                        // Advancing only Robolectric's virtual clock can starve it on CI.
+                        Thread.sleep(8)
+                    }
+                    throw AssertionError("${w}x$h did not render $description")
+                }
+                fun selected(label: String) = button(label)?.config?.getOrNull(SemanticsProperties.Selected)
+                awaitFrame("settings before the theme change") {
+                    selected("浅色") == true && labels.all { (button(it)?.boundsInRoot?.width ?: 0f) > 0f }
+                }
                 val before = labels.associateWith { button(it)?.boundsInRoot }
                 before.values.forEach { assertNotNull(it) }
+                fun assertHitBounds() {
+                    for ((label, bounds) in before) assertEquals("${w}x$h $label", bounds, button(label)?.boundsInRoot)
+                }
                 val click = button(labels.first())?.config?.getOrNull(SemanticsActions.OnClick)?.action
                 assertTrue(click?.invoke() == true)
+                awaitFrame("the dark selection") {
+                    assertHitBounds()
+                    selected("深色") == true && selected("浅色") == false
+                }
                 repeat(12) {
                     layout()
-                    for ((label, bounds) in before) assertEquals("${w}x$h $label", bounds, button(label)?.boundsInRoot)
+                    assertHitBounds()
                 }
                 assertEquals(1, flips)
                 assertEquals("${w}x$h dark selection", true, button("深色")?.config?.getOrNull(SemanticsProperties.Selected))
