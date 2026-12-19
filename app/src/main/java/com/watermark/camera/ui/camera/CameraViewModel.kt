@@ -1,6 +1,9 @@
 package com.watermark.camera.ui.camera
 
 import android.content.Context
+import com.watermark.camera.data.local.WatermarkConfigDataSource
+import com.watermark.camera.data.location.OfflinePoi.MAX_MATCH_AGE_MS
+import com.watermark.camera.data.location.OfflinePoiStore
 import android.location.Location
 import android.os.SystemClock
 import androidx.camera.core.Preview
@@ -72,7 +75,9 @@ class CameraViewModel @Inject constructor(
     private val processPhotoUseCase: ProcessPhotoUseCase,
     private val getWatermarkConfigUseCase: GetWatermarkConfigUseCase,
     private val saveWatermarkConfigUseCase: SaveWatermarkConfigUseCase,
+    private val configDataSource: WatermarkConfigDataSource,
     private val getLocationUseCase: GetLocationUseCase,
+    private val offlinePoi: OfflinePoiStore,
     private val trustedTimeProvider: TrustedTimeProvider,
     private val databaseRepository: DatabaseRepository,
 ) : ViewModel() {
@@ -83,8 +88,8 @@ class CameraViewModel @Inject constructor(
         /** 进度条延迟显示阈值：短于 1.2s 的保存不闪一下进度条（B-02）。 */
         const val PROGRESS_DELAY_MS = 1200L
 
-        /** 定位轮询间隔：位置变化慢，30s 足够，避免耗电。 */
-        const val LOCATION_REFRESH_MS = 30_000L
+        /** 定位轮询间隔：每 20s 复核一次；开启离线店名时不长期保留旧标签。 */
+        const val LOCATION_REFRESH_MS = 20_000L
     }
 
     private val maxSaveQueue: Int = appContext.resources.getInteger(R.integer.save_queue_max)
@@ -165,6 +170,7 @@ class CameraViewModel @Inject constructor(
                     customTitle = if (state.config.customTitle == before.name) entry.name else state.config.customTitle,
                 ),
                 manualPlace = if (placeChanged) entry.place.ifBlank { null } else state.manualPlace,
+                autoPlace = if (placeChanged) null else state.autoPlace,
                 locationText = if (placeChanged) "定位中…" else state.locationText,
                 locationState = if (placeChanged) LocationUiState.LOADING else state.locationState,
             )
@@ -183,6 +189,7 @@ class CameraViewModel @Inject constructor(
             it.copy(
                 config = project?.applyTo(ungroupedConfig) ?: ungroupedConfig,
                 manualPlace = project?.place?.ifBlank { null },
+                autoPlace = null,
                 locationText = "定位中…",
                 locationState = LocationUiState.LOADING,
             )
@@ -238,6 +245,7 @@ class CameraViewModel @Inject constructor(
 
     private var clockJob: Job? = null
     private var locationJob: Job? = null
+    private var offlinePlaceJob: Job? = null
     private val locationRefresh = MutableStateFlow(0L)
     private var progressJob: Job? = null
 
@@ -247,6 +255,7 @@ class CameraViewModel @Inject constructor(
                 cameraPermissionGranted = cameraRepository.hasCameraPermission(),
                 dragHintVisible = !UiPrefs.hintDragSeen(appContext),
                 recentPlaces = readRecentPlaces(),
+                autoPlaceEnabled = placePrefs.getBoolean("offline_auto_place", true),
             )
         }
         observeCameraState()
@@ -330,7 +339,7 @@ class CameraViewModel @Inject constructor(
 
     private fun loadConfig() {
         viewModelScope.launch {
-            val config = getWatermarkConfigUseCase().getOrElse { WatermarkConfig() }
+            val config = configDataSource.restoreAppearance(getWatermarkConfigUseCase().getOrElse { WatermarkConfig() })
             ungroupedConfig = config
             _uiState.update { it.copy(config = activeProject.value?.applyTo(config) ?: config) }
         }
@@ -355,11 +364,21 @@ class CameraViewModel @Inject constructor(
 
     fun applyTimeStyle(style: TimeStyle) = updateConfig { it.copy(timeStyle = style) }
 
-    fun setTransparency(value: Float) =
-        updateConfig { it.copy(transparency = value).let { c -> c.copy(transparency = c.clampedTransparency()) } }
+    fun setTransparency(value: Float) {
+        if (!value.isFinite()) return
+        val opacity = value.coerceIn(WatermarkConfig.MIN_TRANSPARENCY, WatermarkConfig.MAX_TRANSPARENCY)
+        configDataSource.rememberOpacity(opacity)
+        ungroupedConfig = ungroupedConfig.copy(transparency = opacity)
+        updateConfig(persist = false) { it.copy(transparency = opacity) }
+    }
 
-    fun setFontScale(value: Float) =
-        updateConfig { it.copy(fontScale = value).let { c -> c.copy(fontScale = c.clampedFontScale()) } }
+    fun setFontScale(value: Float) {
+        if (!value.isFinite()) return
+        val size = value.coerceIn(WatermarkConfig.MIN_FONT_SCALE, WatermarkConfig.MAX_FONT_SCALE)
+        configDataSource.rememberSize(size)
+        ungroupedConfig = ungroupedConfig.copy(fontScale = size)
+        updateConfig(persist = false) { it.copy(fontScale = size) }
+    }
 
     fun setPosition(position: WatermarkPosition) =
         updateConfig { it.copy(position = position) }
@@ -407,6 +426,31 @@ class CameraViewModel @Inject constructor(
         }
     }
 
+    fun setOfflineAutoPlace(enabled: Boolean) {
+        placePrefs.edit().putBoolean("offline_auto_place", enabled).apply()
+        _uiState.update { it.copy(autoPlaceEnabled = enabled, autoPlace = null) }
+        offlinePlaceJob?.cancel()
+        if (enabled) refreshLocation()
+    }
+
+    private fun autoPlaceAgeMs(fix: LocationData): Long? =
+        fix.elapsedRealtimeNanos?.let { (SystemClock.elapsedRealtimeNanos() - it) / 1_000_000 }
+
+    private fun resolveOfflinePlace(fix: LocationData, request: Long) {
+        if (!_uiState.value.autoPlaceEnabled) return
+        offlinePlaceJob?.cancel()
+        offlinePlaceJob = viewModelScope.launch {
+            val name = offlinePoi.find(fix, download = true) ?: return@launch
+            val age = autoPlaceAgeMs(fix) ?: return@launch
+            if (request != locationRefresh.value || locationData !== fix ||
+                !_uiState.value.autoPlaceEnabled || locationUnavailable() || age !in 0L..MAX_MATCH_AGE_MS)
+                return@launch
+            _uiState.update { it.copy(autoPlace = name) }
+            delay(MAX_MATCH_AGE_MS + 1 - age)
+            if (locationData === fix) _uiState.update { it.copy(autoPlace = null) }
+        }
+    }
+
     fun isLocationEnabled(): Boolean = getLocationUseCase.isLocationEnabled()
 
     fun refreshLocation() {
@@ -425,9 +469,10 @@ class CameraViewModel @Inject constructor(
                         }
                     }
                 } finally {
+                    offlinePlaceJob?.cancel()
                     locationData = null
                     if (activeProject.value == null) clearManualPlace()
-                    _uiState.update { it.copy(locationState = LocationUiState.LOADING, locationText = "定位中…") }
+                    _uiState.update { it.copy(locationState = LocationUiState.LOADING, locationText = "定位中…", autoPlace = null) }
                 }
             }
         }
@@ -439,6 +484,7 @@ class CameraViewModel @Inject constructor(
         locationData = null
         _uiState.update {
             it.copy(
+                autoPlace = null,
                 locationState = if (denied) LocationUiState.DENIED else LocationUiState.FAILED,
                 locationText = if (denied) "未授权定位" else "系统定位已关闭",
             )
@@ -449,8 +495,10 @@ class CameraViewModel @Inject constructor(
     private suspend fun fetchLocationOnce() {
         if (locationUnavailable()) return
         if (locationData == null) {
-            _uiState.update { it.copy(locationState = LocationUiState.LOADING, locationText = "定位中…") }
+            _uiState.update { it.copy(locationState = LocationUiState.LOADING, locationText = "定位中…", autoPlace = null) }
         }
+        offlinePlaceJob?.cancel()
+        _uiState.update { it.copy(autoPlace = null) }
         val request = locationRefresh.value
         val pair = try {
             getLocationUseCase.getLocationWithText { fix ->
@@ -472,6 +520,7 @@ class CameraViewModel @Inject constructor(
             _uiState.update {
                 it.copy(locationState = LocationUiState.OK, locationText = pair.second)
             }
+            resolveOfflinePlace(pair.first, request)
         } else {
             _uiState.update {
                 it.copy(
@@ -574,7 +623,9 @@ class CameraViewModel @Inject constructor(
         val frozenLocationData = currentEvidenceFix()
         val frozenLocation = when {
             frozen.manualPlace != null -> frozen.watermarkLocationText
-            frozenLocationData != null && frozen.locationState == LocationUiState.OK -> frozen.locationText
+            frozenLocationData != null && frozen.locationState == LocationUiState.OK ->
+                if (autoPlaceAgeMs(frozenLocationData)?.let { it in 0L..MAX_MATCH_AGE_MS } == true)
+                    frozen.watermarkLocationText else frozen.locationText
             frozen.locationState == LocationUiState.DENIED ||
                 frozen.locationState == LocationUiState.FAILED -> frozen.watermarkLocationText
             else -> "未获取位置"

@@ -69,6 +69,22 @@ object TemplateFormCatalog {
                 EditableField("remark", "备注", "请输入备注（可选）", required = false)
             )
         )
+        WatermarkTemplate.SCENE_PROPERTY, WatermarkTemplate.SCENE_INSPECTION,
+        WatermarkTemplate.SCENE_ENGINEERING, WatermarkTemplate.SCENE_CHECK_IN,
+        WatermarkTemplate.SCENE_EVIDENCE -> Spec(
+            checkNotNull(template.scenarioStock).title, "",
+            listOf(
+                EditableField("wm_name", "水印标题", "默认：${template.scenarioStock?.title}", required = false),
+                EditableField("content", when (template) {
+                    WatermarkTemplate.SCENE_PROPERTY -> "巡查内容"
+                    WatermarkTemplate.SCENE_INSPECTION -> "设备或巡检项"
+                    WatermarkTemplate.SCENE_ENGINEERING -> "工程进度"
+                    WatermarkTemplate.SCENE_CHECK_IN -> "班次或岗位"
+                    else -> "现场情况"
+                }, "填写工作内容（可选）", required = false),
+                EditableField("remark", "备注", "填写备注（可选）", required = false),
+            ),
+        )
         else -> Spec(
             template.displayName, "",
             listOf(
@@ -83,13 +99,15 @@ object TemplateFormCatalog {
         "${template.name}_$fieldKey"
 
     fun readField(config: WatermarkConfig, template: WatermarkTemplate, fieldKey: String): String {
+        // New scene titles are independent. A previously edited generic title
+        // must not replace the default title of an otherwise untouched scene.
+        val fallback = if (template.scenarioStock != null && fieldKey == "wm_name") ""
+            else legacy(config, fieldKey)
         return try {
             val jo = JSONObject(config.fieldsJson.ifBlank { "{}" })
-            jo.optString(storageKey(template, fieldKey), "").ifBlank {
-                legacy(config, fieldKey)
-            }
+            jo.optString(storageKey(template, fieldKey), "").ifBlank { fallback }
         } catch (_: Exception) {
-            legacy(config, fieldKey)
+            fallback
         }
     }
 

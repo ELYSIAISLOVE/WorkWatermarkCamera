@@ -48,8 +48,7 @@ object WmTheme {
 /**
  * 全局主题。
  *
- * 明暗由 UiPrefs（AppCompatDelegate）在 Activity 创建前决定，
- * 因此这里只跟随 isSystemInDarkTheme()，不再重复读偏好。
+ * Activity 根据 UiPrefs 与系统配置明确传入配色；独立预览可沿用系统主题。
  */
 @Composable
 fun WmTheme(

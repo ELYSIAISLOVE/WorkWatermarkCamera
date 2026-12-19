@@ -37,11 +37,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -98,10 +98,15 @@ fun CameraScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val chromeColor = WmTheme.colors.surface
+    val chromePalette = WmTheme.colors
+    val chromeColor = chromePalette.surface
     val configuration = LocalConfiguration.current
-    CameraWindowBars(lightNavigation = chromeColor.luminance() > .5f &&
-        configuration.screenWidthDp <= configuration.screenHeightDp)
+    val rotation = rememberDisplayRotation()
+    CameraWindowBars(
+        lightNavigation = chromeColor.luminance() > .5f &&
+            configuration.screenWidthDp <= configuration.screenHeightDp,
+        displayRotation = rotation,
+    )
     val state by viewModel.uiState.collectAsState()
     val projects by viewModel.workProjects.collectAsState()
     val activeProject by viewModel.activeProject.collectAsState()
@@ -131,8 +136,6 @@ fun CameraScreen(
     var editContent by rememberSaveable { mutableStateOf(false) }
     var placePanelOpen by rememberSaveable { mutableStateOf(false) }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
-    val rotation = rememberDisplayRotation()
-
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -402,6 +405,9 @@ fun CameraScreen(
     if (placePanelOpen) {
         CameraPlaceSheet(
             systemLocation = state.locationText,
+            autoPlace = state.autoPlace,
+            autoPlaceEnabled = state.autoPlaceEnabled,
+            onAutoPlaceEnabled = viewModel::setOfflineAutoPlace,
             manualPlace = state.manualPlace,
             recentPlaces = state.recentPlaces,
             onRefresh = updateLocation,
@@ -521,7 +527,7 @@ private fun ErrorCard(message: String, onRetry: () -> Unit, modifier: Modifier =
 
 /** Keep this camera immersive without hiding the navigation gesture or affecting other pages. */
 @Composable
-private fun CameraWindowBars(lightNavigation: Boolean) {
+private fun CameraWindowBars(lightNavigation: Boolean, displayRotation: Int) {
     val view = LocalView.current
     val owner = LocalLifecycleOwner.current
     val activity = remember(view) { view.context.findCameraActivity() }
@@ -571,7 +577,7 @@ private fun CameraWindowBars(lightNavigation: Boolean) {
             restore()
         }
     }
-    LaunchedEffect(activity, view, owner, lightNavigation) {
+    LaunchedEffect(activity, view, owner, lightNavigation, displayRotation) {
         if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
             activity?.window?.let { window ->
                 WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = lightNavigation

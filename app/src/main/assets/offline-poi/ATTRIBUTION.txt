@@ -1,0 +1,8 @@
+© OpenStreetMap contributors
+https://www.openstreetmap.org/copyright
+ODbL 1.0
+https://opendatacommons.org/licenses/odbl/1-0/
+Source: https://download.geofabrik.de/asia/china/guangdong/
+Snapshot: 2026-12-19
+Coverage bounds W S E N: [109.5, 20.1, 117.4, 25.7]
+Generated WGS84 subset of named shops and food venues; not a complete directory.

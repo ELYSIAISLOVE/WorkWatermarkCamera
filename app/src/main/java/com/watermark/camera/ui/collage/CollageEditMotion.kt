@@ -83,4 +83,5 @@ internal fun collagePaperColor(frame: CollageFrame): Int = when (frame) {
     CollageFrame.PAPER_CHECKLIST -> 0xFFF6EBD7.toInt()
     CollageFrame.BLUE_DOCUMENT -> 0xFFF0F4F9.toInt()
     CollageFrame.SPIRAL_NOTEBOOK -> 0xFFFFFDF4.toInt()
+    else -> checkNotNull(frame.scenarioStock).paper
 }

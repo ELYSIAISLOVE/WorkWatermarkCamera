@@ -19,7 +19,7 @@ import javax.inject.Singleton
  * Local data source for watermark configuration.
  *
  * Persists watermark settings using SharedPreferences (JSON format).
- * All operations are suspend functions for coroutine compatibility.
+ * Full-config I/O is suspending; live appearance edits use SharedPreferences.apply().
  */
 @Singleton
 class WatermarkConfigDataSource @Inject constructor(
@@ -30,6 +30,8 @@ class WatermarkConfigDataSource @Inject constructor(
         private const val TAG = "WatermarkConfigDS"
         private const val PREFS_NAME = "watermark_config"
         private const val KEY_CONFIG = "watermark_config_json"
+        private const val KEY_OPACITY = "watermark_opacity"
+        private const val KEY_SIZE = "watermark_size"
         private const val KEY_FIRST_LAUNCH = "first_launch"
     }
 
@@ -47,13 +49,13 @@ class WatermarkConfigDataSource @Inject constructor(
             val jsonStr = prefs.getString(KEY_CONFIG, null)
             if (jsonStr == null) {
                 Logger.i(TAG, "No saved config found, using default")
-                return@withContext WatermarkConfig()
+                return@withContext restoreAppearance(WatermarkConfig())
             }
 
-            parseConfigFromJson(jsonStr)
+            restoreAppearance(parseConfigFromJson(jsonStr))
         } catch (e: Exception) {
             Logger.e(TAG, "Failed to load config, using default", e)
-            WatermarkConfig()
+            restoreAppearance(WatermarkConfig())
         }
     }
 
@@ -70,8 +72,6 @@ class WatermarkConfigDataSource @Inject constructor(
         try {
             val json = configToJson(config)
             prefs.edit().putString(KEY_CONFIG, json.toString()).commit()
-            Logger.i(TAG, "Config saved successfully")
-            true
         } catch (e: Exception) {
             Logger.e(TAG, "Failed to save config", e)
             false
@@ -84,9 +84,7 @@ class WatermarkConfigDataSource @Inject constructor(
     @SuppressLint("ApplySharedPref")
     suspend fun resetConfig(): Boolean = withContext(Dispatchers.IO) {
         try {
-            prefs.edit().remove(KEY_CONFIG).commit()
-            Logger.i(TAG, "Config reset to default")
-            true
+            prefs.edit().remove(KEY_CONFIG).remove(KEY_OPACITY).remove(KEY_SIZE).commit()
         } catch (e: Exception) {
             Logger.e(TAG, "Failed to reset config", e)
             false
@@ -105,6 +103,31 @@ class WatermarkConfigDataSource @Inject constructor(
      */
     fun markFirstLaunchComplete() {
         prefs.edit().putBoolean(KEY_FIRST_LAUNCH, false).apply()
+    }
+
+    // Keep these two global camera controls separate from project-specific text/template
+    // and from queued writes of older main-config snapshots. apply() updates the in-process
+    // preferences in gesture order and does not bind disk writes to the screen's coroutine.
+    fun rememberOpacity(value: Float) {
+        if (value.isFinite()) prefs.edit().putFloat(KEY_OPACITY,
+            value.coerceIn(WatermarkConfig.MIN_TRANSPARENCY, WatermarkConfig.MAX_TRANSPARENCY)).apply()
+    }
+
+    fun rememberSize(value: Float) {
+        if (value.isFinite()) prefs.edit().putFloat(KEY_SIZE,
+            value.coerceIn(WatermarkConfig.MIN_FONT_SCALE, WatermarkConfig.MAX_FONT_SCALE)).apply()
+    }
+
+    fun restoreAppearance(config: WatermarkConfig): WatermarkConfig {
+        fun read(key: String, fallback: Float, default: Float): Float =
+            runCatching { prefs.getFloat(key, fallback) }.getOrDefault(fallback)
+                .takeIf(Float::isFinite) ?: default
+        return config.copy(
+            transparency = read(KEY_OPACITY, config.transparency, WatermarkConfig.DEFAULT_TRANSPARENCY)
+                .coerceIn(WatermarkConfig.MIN_TRANSPARENCY, WatermarkConfig.MAX_TRANSPARENCY),
+            fontScale = read(KEY_SIZE, config.fontScale, WatermarkConfig.DEFAULT_FONT_SCALE)
+                .coerceIn(WatermarkConfig.MIN_FONT_SCALE, WatermarkConfig.MAX_FONT_SCALE),
+        )
     }
 
     // ==================== JSON Serialization ====================
@@ -150,8 +173,8 @@ class WatermarkConfigDataSource @Inject constructor(
             projectName = json.optString("projectName", ""),
             remark = json.optString("remark", ""),
             location = json.optString("location", ""),
-            transparency = json.optDouble("transparency", 0.8).toFloat(),
-            fontScale = 2.5f,
+            transparency = json.optDouble("transparency", WatermarkConfig.DEFAULT_TRANSPARENCY.toDouble()).toFloat(),
+            fontScale = json.optDouble("fontScale", WatermarkConfig.DEFAULT_FONT_SCALE.toDouble()).toFloat(),
             position = try {
                 WatermarkPosition.valueOf(json.getString("position"))
             } catch (e: Exception) {

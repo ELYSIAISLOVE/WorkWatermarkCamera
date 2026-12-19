@@ -10,6 +10,7 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.text.TextUtils
 import com.watermark.camera.data.material.StationeryMaterial
+import com.watermark.camera.data.material.ScenarioStock
 import com.watermark.camera.data.model.WatermarkConfig
 import com.watermark.camera.data.model.WatermarkPosition
 import com.watermark.camera.data.model.WatermarkTemplate
@@ -113,9 +114,11 @@ class WatermarkRenderer(context: Context) {
         val project = listOfNotNull(
             TemplateFormCatalog.readField(config, config.template, "wm_name").trim()
                 .takeUnless { config.isFieldHidden("wm_name") },
-            config.projectName.trim().takeUnless { config.isFieldHidden("project") },
+            config.projectName.trim().takeUnless {
+                config.isFieldHidden("project") || config.template.scenarioStock != null
+            },
             TemplateFormCatalog.readField(config, config.template, "content").trim()
-                .takeUnless { config.isFieldHidden("content") },
+                .takeUnless { config.isFieldHidden("content") || config.template.scenarioStock != null },
         ).firstOrNull { it.isNotBlank() }
         details.remove(note)
         details.remove(project)
@@ -225,7 +228,9 @@ class WatermarkRenderer(context: Context) {
 
     private fun buildLayout(width: Float, config: WatermarkConfig, c: Content, body: Float): Layout {
         val t = config.template.activeDesign()
-        val light = t in listOf(WatermarkTemplate.A3_PAPER, WatermarkTemplate.A4_DOCUMENT, WatermarkTemplate.B4_WHITE_PIN)
+        val stock = t.scenarioStock
+        val light = stock?.isDark == false ||
+            t in listOf(WatermarkTemplate.A3_PAPER, WatermarkTemplate.A4_DOCUMENT, WatermarkTemplate.B4_WHITE_PIN)
         val paper = t == WatermarkTemplate.A3_PAPER
         val document = t == WatermarkTemplate.A4_DOCUMENT
         val tab = t == WatermarkTemplate.B1_DATE_TAB
@@ -236,8 +241,8 @@ class WatermarkRenderer(context: Context) {
         val digital = t == WatermarkTemplate.B5_DIGITAL
         val fade = t == WatermarkTemplate.B3_FADE
         val fg = t.textColor
-        val dim = if (light || digital) fg else SECONDARY
-        val title = c.project ?: if (tab) "现场记录" else if (paper || document || yellow) "工作记录" else null
+        val dim = if (light || digital || stock != null) fg else SECONDARY
+        val title = c.project ?: stock?.title ?: if (tab) "现场记录" else if (paper || document || yellow) "工作记录" else null
         val pad = body * .72f
         val padY = body * .39f
         val gap = body * .76f
@@ -296,7 +301,9 @@ class WatermarkRenderer(context: Context) {
         }
         fun date(x: Float, center: Float, available: Float, color: Int = dim) {
             c.dateAndWeekday?.let {
-                at(it, x, center, sizeToFit(it, body, available.coerceAtLeast(body), false), Role.DATE, false, color)
+                val dateColor = if (stock == ScenarioStock.PROPERTY || stock == ScenarioStock.CHECK_IN) WHITE else color
+                val dateWidth = if (stock == ScenarioStock.CHECK_IN) (available - body * .20f).coerceAtLeast(body) else available
+                at(it, x, center, sizeToFit(it, body, dateWidth.coerceAtLeast(body), false), Role.DATE, false, dateColor)
             }
         }
         if (paper || document || tab) {
@@ -320,6 +327,7 @@ class WatermarkRenderer(context: Context) {
         var inlineTitle = paper || document
         val clockFg = when {
             yellow || locator -> 0xFF15302C.toInt()
+            stock == ScenarioStock.PROPERTY -> WHITE
             else -> fg
         }
         if (locator) pill = RectF(x - pad * .50f, mid - clockSize * .62f,
@@ -369,6 +377,7 @@ class WatermarkRenderer(context: Context) {
             }
             y += body * 1.36f
         }
+        if (stock != null) y += body * .16f
         if (!inlineTitle) row(title, left, body, Role.TITLE, fg, bold = true, maxLines = 2)
         if (!inlineLocation) row(c.location, left + if (locator || gradient) iconW else 0f,
             body, Role.LOCATION, fg, maxLines = 3)
@@ -390,6 +399,7 @@ class WatermarkRenderer(context: Context) {
     private fun drawLayout(canvas: Canvas, layout: Layout, config: WatermarkConfig) {
         val m = layout.metrics
         val t = layout.template
+        val stock = t.scenarioStock
         val b = m.fontSize
         val opacity = config.clampedTransparency()
         val cp = canvas.save()
@@ -399,7 +409,7 @@ class WatermarkRenderer(context: Context) {
         val paper = t == WatermarkTemplate.A3_PAPER
         val doc = t == WatermarkTemplate.A4_DOCUMENT
         val whitePin = t == WatermarkTemplate.B4_WHITE_PIN
-        val light = paper || doc || whitePin
+        val light = paper || doc || whitePin || stock?.isDark == false
         val darkBlue = 0xFF234FA7.toInt()
         fun round(x: Float, y: Float, right: Float, bottom: Float, color: Int, r: Float = m.radius, a: Float = opacity) {
             shape.color = alpha(color, a)
@@ -431,7 +441,20 @@ class WatermarkRenderer(context: Context) {
                 val clip = Path().apply { addRoundRect(rect, m.radius, m.radius, Path.Direction.CW) }
                 val layer = canvas.save()
                 canvas.clipPath(clip)
-                when (t) {
+                val dateRun = layout.runs.firstOrNull { it.role == Role.DATE }
+                if (stock != null) {
+                    val boundary = maxOf(layout.mainBottom,
+                        dateRun?.let { it.baseline + it.size * .26f } ?: 0f) + b * .09f
+                    stock.draw(canvas, shape, rect, b, m.radius, .74f + opacity * .26f,
+                        stampBandBottom = if (stock == ScenarioStock.PROPERTY) boundary else null,
+                        detailBoundary = if (stock != ScenarioStock.PROPERTY) boundary else null)
+                    if (stock == ScenarioStock.CHECK_IN && dateRun != null) {
+                        round(dateRun.x - b * .16f, dateRun.baseline - dateRun.size * .93f,
+                            (dateRun.x + textWidth(dateRun.text, dateRun.size) + b * .18f).coerceAtMost(m.width - b * .19f),
+                            dateRun.baseline + dateRun.size * .21f, stock.accent, r = b * .22f,
+                            a = .87f + opacity * .13f)
+                    }
+                } else when (t) {
                     WatermarkTemplate.A2_GRADIENT -> gradient(0xFF243C8F.toInt(), 0xFF127B68.toInt(), .99f)
                     WatermarkTemplate.B3_FADE -> gradient(0xFFC12962.toInt(), 0x0C28152A, .99f)
                     WatermarkTemplate.A3_PAPER -> {
@@ -535,7 +558,7 @@ class WatermarkRenderer(context: Context) {
                 val y = if (t == WatermarkTemplate.B5_DIGITAL) layout.mainBottom + b * .01f else m.height - m.paddingV * .59f
                 line(m.paddingH, y, m.width - m.paddingH, y, t.textColor)
             }
-            if (t != WatermarkTemplate.B2_INDUSTRIAL && t != WatermarkTemplate.B3_FADE) {
+            if (stock == null && t != WatermarkTemplate.B2_INDUSTRIAL && t != WatermarkTemplate.B3_FADE) {
                 layout.divider?.let {
                     val top = if (layout.topBand > 0f) layout.topBand + b * .28f else m.paddingV + b * .19f
                     val bottom = layout.mainBottom - b * .18f
@@ -548,7 +571,7 @@ class WatermarkRenderer(context: Context) {
                 } else {
                     configureText(run.size, run.bold)
                     ink.color = run.color
-                    if (!light && run.color != 0xFF15302C.toInt()) {
+                    if (stock == null && !light && run.color != 0xFF15302C.toInt()) {
                         ink.setShadowLayer(b * .115f, 0f, b * .035f, 0xD7071118.toInt())
                     }
                     canvas.drawText(run.text, run.x, run.baseline, ink)

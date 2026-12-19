@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
@@ -79,7 +81,8 @@ fun CameraTopControls(
     onOpenProjects: (() -> Unit)? = null,
 ) {
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
-        val compact = (if (vertical) maxHeight else maxWidth) < 176.dp
+        val span = if (vertical) maxHeight else maxWidth
+        val compact = span < 224.dp
         if (onOpenProjects != null) {
             val projectLabel = projectName ?: "项目"
             CameraAction(R.drawable.ic_ui_project, projectLabel,
@@ -114,6 +117,7 @@ private fun CameraAction(
     icon: Int, label: String?, description: String, onClick: () -> Unit, modifier: Modifier,
     compact: Boolean = false,
 ) {
+    val ink = WmTheme.colors.onSurface
     val target = if (compact) 48.dp else 56.dp
     Column(
         modifier = modifier.sizeIn(minWidth = target, minHeight = target)
@@ -123,9 +127,9 @@ private fun CameraAction(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Icon(painterResource(icon), null, Modifier.size(26.dp), tint = WmTheme.colors.onSurface)
+        Icon(painterResource(icon), null, Modifier.size(26.dp), tint = ink)
         if (label != null && !compact) {
-            Text(label, style = WmTypography.labelSmall, color = WmTheme.colors.onSurface,
+            Text(label, style = WmTypography.labelSmall, color = ink,
                 modifier = Modifier.cameraLabelTurn(), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -224,6 +228,7 @@ fun CaptureRow(
     val captureGuide = Modifier.guideTarget(GuideStep.CAPTURE)
     val albumGuide = Modifier.guideTarget(GuideStep.GALLERY)
     val watermarkGuide = Modifier.guideTarget(GuideStep.WATERMARK)
+    val albumColors = WmTheme.colors
     BoxWithConstraints(
         modifier = modifier,
         contentAlignment = Alignment.Center,
@@ -251,8 +256,8 @@ fun CaptureRow(
                     onGalleryBounds(it.boundsInRoot())
                 })
                 .clip(RoundedCornerShape(WmRadius.medium))
-                .border(1.dp, WmTheme.colors.outline, RoundedCornerShape(WmRadius.medium))
-                .background(WmTheme.colors.surfaceVariant)
+                .border(1.dp, albumColors.outline, RoundedCornerShape(WmRadius.medium))
+                .background(albumColors.surfaceVariant)
                 .combinedClickable(
                     role = Role.Button,
                     onClick = onOpenGallery,
@@ -273,7 +278,7 @@ fun CaptureRow(
                 Icon(
                     painter = painterResource(R.drawable.ic_ui_photo),
                     contentDescription = null,
-                    tint = WmTheme.colors.onSurfaceVariant,
+                    tint = albumColors.onSurfaceVariant,
                     modifier = Modifier.size(WmSize.icon),
                 )
             }

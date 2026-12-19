@@ -175,7 +175,7 @@ private fun TemplateThumbnail(template: WatermarkTemplate) {
                 WatermarkTemplate.B4_WHITE_PIN -> "设备巡检"
                 else -> ""
             },
-            showLocation = template in listOf(WatermarkTemplate.A2_GRADIENT, WatermarkTemplate.A6_LOCATION),
+            showLocation = template.scenarioStock != null || template in listOf(WatermarkTemplate.A2_GRADIENT, WatermarkTemplate.A6_LOCATION),
             transparency = 1f,
             useGyroscope = false,
         )

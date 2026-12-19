@@ -1,6 +1,7 @@
 package com.watermark.camera.data.model
 
 import androidx.annotation.ColorInt
+import com.watermark.camera.data.material.ScenarioStock
 
 /**
  * 水印模板 —— 对齐设计稿表单卡片样式。
@@ -71,7 +72,26 @@ enum class WatermarkTemplate(
     B2_INDUSTRIAL("黄黑工业", 0xFF263238.toInt(), -1, "醒目时间块", "B2"),
     B3_FADE("紫红渐隐", 0xFFA32B61.toInt(), -1, "尾部渐隐", "B3"),
     B4_WHITE_PIN("白底定位", 0xFFF4F7FC.toInt(), 0xFF142642.toInt(), "亮底深字", "B4"),
-    B5_DIGITAL("复古数字钟", 0xFF362415.toInt(), 0xFFFFDA99.toInt(), "琥珀色七段钟", "B5");
+    B5_DIGITAL("复古数字钟", 0xFF362415.toInt(), 0xFFFFDA99.toInt(), "琥珀色七段钟", "B5"),
+    SCENE_PROPERTY(ScenarioStock.PROPERTY),
+    SCENE_INSPECTION(ScenarioStock.INSPECTION),
+    SCENE_ENGINEERING(ScenarioStock.ENGINEERING),
+    SCENE_CHECK_IN(ScenarioStock.CHECK_IN),
+    SCENE_EVIDENCE(ScenarioStock.EVIDENCE);
+
+    private constructor(stock: ScenarioStock) : this(
+        stock.label, stock.paper, stock.ink, stock.description, "SC_${stock.name}",
+        headerColor = stock.accent,
+    )
+
+    internal val scenarioStock: ScenarioStock? get() = when (this) {
+        SCENE_PROPERTY -> ScenarioStock.PROPERTY
+        SCENE_INSPECTION -> ScenarioStock.INSPECTION
+        SCENE_ENGINEERING -> ScenarioStock.ENGINEERING
+        SCENE_CHECK_IN -> ScenarioStock.CHECK_IN
+        SCENE_EVIDENCE -> ScenarioStock.EVIDENCE
+        else -> null
+    }
 
     /**
      * 选单 / 预览 / 成片统一标题。
@@ -108,7 +128,8 @@ enum class WatermarkTemplate(
 
         fun menuEntries(): List<WatermarkTemplate> = listOf(
             A2_GRADIENT, A3_PAPER, A4_DOCUMENT, A5_MINIMAL, A6_LOCATION,
-            B1_DATE_TAB, B2_INDUSTRIAL, B3_FADE, B4_WHITE_PIN, B5_DIGITAL
+            B1_DATE_TAB, B2_INDUSTRIAL, B3_FADE, B4_WHITE_PIN, B5_DIGITAL,
+            SCENE_PROPERTY, SCENE_INSPECTION, SCENE_ENGINEERING, SCENE_CHECK_IN, SCENE_EVIDENCE
         )
     }
 }

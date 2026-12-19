@@ -17,6 +17,11 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -42,7 +47,6 @@ import com.watermark.camera.ui.design.motion.rememberWmBackMotion
 import com.watermark.camera.ui.navigation.Routes
 import com.watermark.camera.ui.markup.MarkupScreen
 import com.watermark.camera.ui.onboarding.OnboardingScreen
-import com.watermark.camera.ui.settings.AboutScreen
 import com.watermark.camera.ui.settings.SettingsScreen
 import com.watermark.camera.ui.guide.GuideStep
 import com.watermark.camera.ui.guide.GuidedContent
@@ -64,7 +68,6 @@ fun WatermarkApp(navController: NavHostController = rememberNavController()) {
     var guideIndex by rememberSaveable {
         mutableIntStateOf(if (firstEntry == FirstGuideState.Entry.GUIDE) 0 else -1)
     }
-    var replayGuide by rememberSaveable { mutableStateOf(false) }
     fun finishGuide() {
         if (guideIndex < 0) return
         guideIndex = -1
@@ -72,8 +75,6 @@ fun WatermarkApp(navController: NavHostController = rememberNavController()) {
         if (navController.currentDestination?.route == Routes.GALLERY) {
             navController.popBackStack(Routes.CAMERA, inclusive = false)
         }
-        if (replayGuide) navController.navigate(Routes.SETTINGS) { launchSingleTop = true }
-        replayGuide = false
     }
     fun advanceGuide(step: GuideStep) {
         if (guideIndex != step.ordinal || navController.currentDestination?.route != step.route) return
@@ -85,6 +86,19 @@ fun WatermarkApp(navController: NavHostController = rememberNavController()) {
         }
     }
 
+    val activeEntry by navController.currentBackStackEntryAsState()
+    val view = LocalView.current
+    val light = WmTheme.colors.bg.luminance() > .5f
+    val window = (context as? Activity)?.window
+    // While the camera is active it owns both system bars, including the transparent
+    // navigation icons. Do not race the camera on a configuration/orientation update.
+    SideEffect {
+        if (window != null && activeEntry?.destination?.route != Routes.CAMERA) {
+            val bars = WindowCompat.getInsetsController(window, view)
+            bars.isAppearanceLightStatusBars = light
+            bars.isAppearanceLightNavigationBars = light
+        }
+    }
     val activity = context as? Activity
     DisposableEffect(navController, activity) {
         val listener = NavController.OnDestinationChangedListener { _, destination, _ ->
@@ -231,23 +245,10 @@ fun WatermarkApp(navController: NavHostController = rememberNavController()) {
                         Box(Modifier.fillMaxSize().then(backMotion)) {
                             SettingsScreen(
                                 onBack = back,
-                                onOpenAbout = { navController.navigate(Routes.ABOUT) },
-                                onOpenGuide = {
-                                    replayGuide = true
-                                    guideIndex = 0
-                                    if (!navController.popBackStack(Routes.CAMERA, inclusive = false)) {
-                                        navController.navigate(Routes.CAMERA) { launchSingleTop = true }
-                                    }
-                                },
                             )
                         }
                     }
 
-                    composable(Routes.ABOUT) {
-                        val back = { navController.popBackStack(); Unit }
-                        val backMotion = rememberWmBackMotion(onBack = back)
-                        Box(Modifier.fillMaxSize().then(backMotion)) { AboutScreen(onBack = back) }
-                    }
                 }
             }
         }

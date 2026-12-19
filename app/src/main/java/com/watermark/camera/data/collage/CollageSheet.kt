@@ -14,6 +14,7 @@ import android.graphics.RectF
 import android.text.TextPaint
 import android.text.TextUtils
 import android.graphics.Typeface
+import com.watermark.camera.data.material.ScenarioStock
 import android.net.Uri
 import android.os.Build
 import androidx.exifinterface.media.ExifInterface
@@ -129,7 +130,11 @@ internal data class CollageHeadingLayout(
 )
 
 internal fun collageHeadingTypeface(frame: CollageFrame): Typeface =
-    if (frame.isPaperStyle) Typeface.create("serif", Typeface.BOLD) else Typeface.DEFAULT_BOLD
+    when {
+        frame.scenarioStock != null -> Typeface.create("sans-serif", Typeface.BOLD)
+        frame.isPaperStyle -> Typeface.create("serif", Typeface.BOLD)
+        else -> Typeface.DEFAULT_BOLD
+    }
 
 /** Match native draw widths, then reserve exactly the rows drawn by preview/export and cards. */
 internal fun layoutCollageHeading(
@@ -140,7 +145,7 @@ internal fun layoutCollageHeading(
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     paint.typeface = collageHeadingTypeface(frame)
     val title = heading.title.ifBlank {
-        when (frame) {
+        frame.scenarioStock?.title ?: when (frame) {
             CollageFrame.PAPER_CHECKLIST -> "巡检记录"
             CollageFrame.BLUE_DOCUMENT -> "现场巡检报告"
             CollageFrame.SPIRAL_NOTEBOOK -> "现场手记"
@@ -200,7 +205,10 @@ private fun drawCollageDecoration(
     canvas: Canvas, paint: Paint, frame: CollageFrame, heading: CollageHeadingLayout,
     width: Float, total: Float, pad: Float, corner: Float,
 ) {
-    if (frame.isPaperStyle) {
+    val stock = frame.scenarioStock
+    if (stock != null) {
+        drawScenarioCollageFrame(canvas, paint, stock, heading, width, total, pad, corner)
+    } else if (frame.isPaperStyle) {
         drawPaperCollageFrame(canvas, paint, frame, heading, width, total, pad, corner)
     } else if (frame != CollageFrame.PLAIN) {
         // Only the outer background is rounded. No photo rectangle is clipped.
@@ -221,6 +229,33 @@ private fun drawCollageDecoration(
             canvas.drawText(line, pad, pad + 121f + i * heading.lineHeight, paint)
         }
     }
+}
+
+private fun drawScenarioCollageFrame(
+    canvas: Canvas, paint: Paint, stock: ScenarioStock, heading: CollageHeadingLayout,
+    width: Float, total: Float, pad: Float, corner: Float,
+) {
+    val radius = corner.coerceIn(0f, 24f) * 2f
+    stock.draw(canvas, paint, RectF(0f, 0f, width, total), 45f, radius, 1f,
+        detailBoundary = if (stock == ScenarioStock.PROPERTY) null else 135f)
+    paint.color = stock.ink
+    paint.textSize = heading.titleSize
+    paint.typeface = Typeface.create("sans-serif", Typeface.BOLD)
+    canvas.drawText(heading.title, pad, 105f, paint)
+    paint.textSize = heading.lineSize
+    paint.typeface = Typeface.DEFAULT
+    heading.lines.forEachIndexed { index, text ->
+        val y = 187f + index * heading.lineHeight
+        if (stock == ScenarioStock.CHECK_IN && text.startsWith("汇报日期")) {
+            val pill = RectF(pad - 11f, y - heading.lineSize, width - pad + 11f, y + heading.lineSize * .27f)
+            val right = (pad + paint.measureText(text) + 20f).coerceAtMost(pill.right)
+            paint.color = stock.accent
+            canvas.drawRoundRect(pill.left, pill.top, right, pill.bottom, 15f, 15f, paint)
+            paint.color = Color.WHITE
+        } else paint.color = stock.ink
+        canvas.drawText(text, pad, y, paint)
+    }
+    paint.color = stock.ink
 }
 
 /** Preview cards use the exact frame renderer, with abstract tiles instead of a user's photos. */

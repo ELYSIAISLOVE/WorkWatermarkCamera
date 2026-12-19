@@ -4,10 +4,15 @@ import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
-import androidx.compose.runtime.SideEffect
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.ui.platform.LocalView
-import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import android.content.SharedPreferences
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -38,17 +43,25 @@ class MainActivity : AppCompatActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) { trustedTimeProvider.runAutomaticSync() }
         }
         setContent {
-            WmTheme {
-                val view = LocalView.current
-                val dark = isSystemInDarkTheme()
-                SideEffect {
-                    val window = (view.context as? android.app.Activity)?.window ?: return@SideEffect
-                    val controller = WindowInsetsControllerCompat(window, view)
-                    controller.isAppearanceLightStatusBars = !dark
-                    controller.isAppearanceLightNavigationBars = !dark
-                }
-                WatermarkApp()
-            }
+            val dark = rememberResolvedAppTheme()
+            WmTheme(darkTheme = dark) { WatermarkApp() }
         }
     }
+}
+
+/** Preference is authoritative when the ROM emits a transient configuration on 180° rotation. */
+@Composable
+private fun rememberResolvedAppTheme(): Boolean {
+    val context = LocalContext.current
+    var preference by remember(context) { mutableStateOf(UiPrefs.themeMode(context)) }
+    DisposableEffect(context) {
+        val prefs = UiPrefs.get(context)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == UiPrefs.THEME || key == null) preference = UiPrefs.themeMode(context)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        preference = UiPrefs.themeMode(context)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return UiPrefs.resolveDark(preference, isSystemInDarkTheme())
 }

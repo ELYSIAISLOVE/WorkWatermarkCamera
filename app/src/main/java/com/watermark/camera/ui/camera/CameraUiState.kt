@@ -22,6 +22,8 @@ data class CameraUiState(
     val errorMessage: String? = null,
     val config: WatermarkConfig = WatermarkConfig(),
     val locationText: String = "定位中…",
+    val autoPlace: String? = null,
+    val autoPlaceEnabled: Boolean = true,
     val manualPlace: String? = null,
     val recentPlaces: List<String> = emptyList(),
     val locationState: LocationUiState = LocationUiState.LOADING,
@@ -42,6 +44,6 @@ data class CameraUiState(
     val cameraPermissionGranted: Boolean = false,
     val dragHintVisible: Boolean = false,
 ) {
-    val watermarkLocationText: String get() = manualPlace?.let { "手填 · $it" } ?: locationText
+    val watermarkLocationText: String get() = manualPlace?.let { "手填 · $it" } ?: autoPlace?.let { "离线 · $it" } ?: locationText
     val canCapture: Boolean get() = phase == CameraPhase.READY && !isProcessing
 }

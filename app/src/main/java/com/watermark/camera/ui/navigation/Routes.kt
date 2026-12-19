@@ -13,7 +13,6 @@ object Routes {
     const val GALLERY = "gallery"
     const val COLLAGE = "collage"
     const val SETTINGS = "settings"
-    const val ABOUT = "about"
     const val ONBOARDING = "onboarding"
 
     const val ARG_URI = "uri"

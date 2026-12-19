@@ -33,6 +33,12 @@ object UiPrefs {
     fun themeMode(context: Context): String =
         get(context).getString(THEME, THEME_SYSTEM) ?: THEME_SYSTEM
 
+    internal fun resolveDark(mode: String, systemDark: Boolean): Boolean = when (mode) {
+        THEME_DARK -> true
+        THEME_LIGHT -> false
+        else -> systemDark
+    }
+
     fun applyTheme(context: Context) {
         AppCompatDelegate.setDefaultNightMode(
             when (themeMode(context)) {

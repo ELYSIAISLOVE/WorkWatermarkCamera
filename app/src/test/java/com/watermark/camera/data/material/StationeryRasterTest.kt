@@ -13,6 +13,7 @@ import com.watermark.camera.data.collage.CollageHeading
 import com.watermark.camera.data.collage.CollageTemplate
 import com.watermark.camera.data.collage.drawCollageFrameThumbnail
 import com.watermark.camera.data.collage.renderCollageSheet
+import com.watermark.camera.data.collage.layoutCollageHeading
 import com.watermark.camera.data.model.WatermarkConfig
 import com.watermark.camera.data.model.WatermarkTemplate
 import com.watermark.camera.data.repository.PhotoMedia
@@ -66,7 +67,41 @@ class StationeryRasterTest {
         }
     }
 
-    @Test fun sixHeadersHaveDistinctStableThumbnailsAndPreservePhotoPixels() = runBlocking {
+    @Test fun fivePairedSceneStampsKeepExactPreviewAndExportPixels() {
+        val context = RuntimeEnvironment.getApplication()
+        val variants = WatermarkTemplate.menuEntries().filter { it.scenarioStock != null }
+        val signatures = mutableSetOf<Int>()
+        assertEquals(5, variants.size)
+        for (template in variants) {
+            val stock = requireNotNull(template.scenarioStock)
+            val frame = CollageFrame.entries.single { it.scenarioStock == stock }
+            assertEquals(stock.title, layoutCollageHeading(frame, CollageHeading(), 3, 1440f, 52f).title)
+            assertEquals("替换标题", layoutCollageHeading(frame, CollageHeading(title = "替换标题"), 3, 1440f, 52f).title)
+            val preview = backdrop("workbench")
+            val export = backdrop("workbench")
+            try {
+                val settings = WatermarkConfig(template = template, transparency = 1f, fontScale = 2.2f)
+                val time = 1797644520000L
+                val metrics = requireNotNull(WatermarkRenderer(context).draw(Canvas(preview), 900f, 560f, settings,
+                    "示例地点", timeMs = time, previewMode = true))
+                val output = WatermarkRenderer(context).draw(Canvas(export), 900f, 560f, settings,
+                    "示例地点", timeMs = time, previewMode = false)
+                assertEquals(metrics, output)
+                assertTrue(preview.sameAs(export))
+                assertTrue(metrics.lines.any { it.text == stock.title })
+                assertTrue(metrics.lines.any { it.text == "示例地点" })
+                val pixels = IntArray(preview.width * preview.height)
+                preview.getPixels(pixels, 0, preview.width, 0, 0, preview.width, preview.height)
+                assertTrue(signatures.add(pixels.contentHashCode()))
+                store(preview, "scene-stamp-${stock.name}.png")
+            } finally {
+                preview.recycle()
+                export.recycle()
+            }
+        }
+    }
+
+    @Test fun headersHaveDistinctStableThumbnailsAndPreservePhotoPixels() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         val photo = File.createTempFile("stationery-qa", ".png", context.cacheDir)
         val swatch = Bitmap.createBitmap(90, 70, Bitmap.Config.ARGB_8888)

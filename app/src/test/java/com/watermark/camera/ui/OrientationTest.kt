@@ -21,7 +21,7 @@ class OrientationTest {
 
     @Test
     fun otherRoutesKeepTheManifestDefault() {
-        for (route in listOf(Routes.ONBOARDING, Routes.SETTINGS, Routes.ABOUT, null)) {
+        for (route in listOf(Routes.ONBOARDING, Routes.SETTINGS, "unknown-route", null)) {
             assertEquals(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR, orientationForRoute(route))
         }
     }

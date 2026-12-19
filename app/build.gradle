@@ -13,9 +13,16 @@ android {
     defaultConfig {
         // manifestPlaceholders += [AMAP_API_KEY:"YOUR_KEY"]
         applicationId "com.watermark.camera"
+        // Public HTTPS directory of versioned ODbL data, no application secrets.
+        def poiOrigin = providers.gradleProperty("offlinePoiOrigin").orElse("").get()
+        if (poiOrigin && !(poiOrigin ==~ /https:\/\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:\/[A-Za-z0-9._~\/-]+)?/)) {
+            throw new GradleException("offlinePoiOrigin must be a plain HTTPS directory")
+        }
+        buildConfigField "String", "OFFLINE_POI_ORIGIN", '"' + poiOrigin + '"'
+
         minSdk min_sdk
         targetSdk target_sdk
-        versionCode 111
+        versionCode 112
         versionName "1.0.2"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -58,7 +65,8 @@ android {
         debug {
             minifyEnabled false
             debuggable true
-            applicationIdSuffix '.debug'
+            // A QA install can coexist with old Debug APKs signed on a different machine.
+            applicationIdSuffix providers.gradleProperty('debugApplicationIdSuffix').getOrElse('.debug')
         }
     }
 
@@ -82,6 +90,8 @@ android {
         dataBinding false
         buildConfig true
     }
+
+    androidResources { noCompress += ["poi"] }
 
     packagingOptions {
         resources {

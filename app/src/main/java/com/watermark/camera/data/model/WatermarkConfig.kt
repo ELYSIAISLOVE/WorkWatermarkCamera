@@ -32,8 +32,8 @@ data class WatermarkConfig(
     val projectName: String = "",
     val remark: String = "",
     val location: String = "",
-    val transparency: Float = 0.8f,
-    val fontScale: Float = 1.25f,
+    val transparency: Float = DEFAULT_TRANSPARENCY,
+    val fontScale: Float = DEFAULT_FONT_SCALE,
     val position: WatermarkPosition = WatermarkPosition.BOTTOM_LEFT,
     /**
      * Free-drag position of card top-left as fraction of [0,1] in view/photo space.
@@ -88,7 +88,7 @@ data class WatermarkConfig(
         /**
          * Default font scale.
          */
-        const val DEFAULT_FONT_SCALE = 2.5f
+        const val DEFAULT_FONT_SCALE = 1.25f
     }
 
     /**
