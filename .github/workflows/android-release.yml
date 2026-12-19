@@ -48,7 +48,7 @@ jobs:
           unset KEYSTORE_B64
           export WORKCAMERA_KEY_ALIAS=workcamera-next
           export WORKCAMERA_KEY_PASSWORD="$WORKCAMERA_KEYSTORE_PASSWORD"
-          ./gradlew --no-daemon --console=plain :app:assembleRelease
+          ./gradlew --no-daemon --no-configuration-cache --console=plain :app:assembleRelease
           unset WORKCAMERA_KEYSTORE_PASSWORD WORKCAMERA_KEY_PASSWORD
           SDK_TOOLS="$ANDROID_HOME/build-tools/34.0.0"
           mkdir -p release-artifacts
@@ -58,7 +58,10 @@ jobs:
           badging=$("$SDK_TOOLS/aapt" dump badging "release-artifacts/$RELEASE_APK")
           grep -q "^package: name='com.watermark.camera.next' versionCode='112' versionName='1.0.2'" <<< "$badging"
           grep -q "^sdkVersion:'24'" <<< "$badging"
-          ! grep -q '^application-debuggable' <<< "$badging"
+          if grep -q '^application-debuggable' <<< "$badging"; then
+            echo "::error::Not a release build."
+            exit 1
+          fi
           cd release-artifacts
           sha256sum "$RELEASE_APK" > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
