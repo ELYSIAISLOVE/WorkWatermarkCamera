@@ -11,8 +11,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  RELEASE_TAG: v1.0.2-r12
-  RELEASE_APK: WorkWatermarkCamera-v1.0.2-r12.apk
+  RELEASE_TAG: v1.0.2-r13
+  RELEASE_APK: WorkWatermarkCamera-v1.0.2-r13.apk
 
 jobs:
   verify-and-sign:
@@ -56,7 +56,8 @@ jobs:
           cert=$("$SDK_TOOLS/apksigner" verify --print-certs "release-artifacts/$RELEASE_APK" | awk '/^Signer #1 certificate SHA-256 digest: / {print $NF}')
           test "$cert" = 9ae097755edc67e21cac3325044e8d1e939bd38f46378b337d29c9d9d7e82f70
           badging=$("$SDK_TOOLS/aapt" dump badging "release-artifacts/$RELEASE_APK")
-          grep -q "^package: name='com.watermark.camera.next' versionCode='112' versionName='1.0.2'" <<< "$badging"
+          grep -q "^package: name='com.watermark.camera.next' versionCode='113' versionName='1.0.2'" <<< "$badging"
+          grep -q "^application-label:'工作相机'" <<< "$badging"
           grep -q "^sdkVersion:'24'" <<< "$badging"
           if grep -q '^application-debuggable' <<< "$badging"; then
             echo "::error::Not a release build."
@@ -66,7 +67,7 @@ jobs:
           sha256sum "$RELEASE_APK" > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: signed-r12
+          name: signed-r13
           path: release-artifacts/
           retention-days: 14
           if-no-files-found: error
@@ -83,7 +84,7 @@ jobs:
           sparse-checkout: docs
       - uses: actions/download-artifact@v4
         with:
-          name: signed-r12
+          name: signed-r13
           path: release-artifacts
       - name: Publish verified APK and keep R11
         env:
@@ -98,8 +99,8 @@ jobs:
             exit 1
           fi
           gh release create "$RELEASE_TAG" "$RELEASE_APK" SHA256SUMS.txt \
-            --draft --target "$GITHUB_SHA" --title '水印相机 v1.0.2 · 修订 12（可与旧版并存）' \
-            --notes-file ../docs/R12_RELEASE.md
+            --draft --target "$GITHUB_SHA" --title '工作相机 v1.0.2 · 修订 13' \
+            --notes-file ../docs/R13_RELEASE.md
           expected_size=$(stat -c '%s' "$RELEASE_APK")
           gh release view "$RELEASE_TAG" --json assets | jq --arg apk "$RELEASE_APK" --argjson size "$expected_size" \
             -e '(.assets | length == 2) and any(.assets[]; .name == $apk and .size == $size) and any(.assets[]; .name == "SHA256SUMS.txt" and .size > 0)'

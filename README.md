@@ -1,4 +1,4 @@
-# 工作水印相机（Work Watermark Camera）
+# 工作相机
 
 面向工程、物业和巡检日常留证。拍摄时在照片上印上时间、地点与工作备注，也可以把多张照片做成一份汇报。
 
@@ -6,7 +6,7 @@
 
 **[下载最新正式版 APK](https://github.com/ELYSIAISLOVE/WorkWatermarkCamera/releases/latest)**（Android 7.0 及以上）。当前发布的修订号、更新记录和 SHA-256 校验文件均在该页面。
 
-R12 起，签名正式版显示为「水印相机·新版」（`com.watermark.camera.next`），能与 [R11 旧版](https://github.com/ELYSIAISLOVE/WorkWatermarkCamera/releases/tag/v1.0.2-r11) 并存，不需要卸载旧版。两者的设置、相册记录、项目和草稿不会自动迁移；已保存到系统相册的照片可在新版重新选择。Debug 使用单独的应用标识。GitHub Actions 里的 Debug 包主要用于开发验证，不是公开安装入口。
+R13 起，正式版统一显示为「工作相机」（`com.watermark.camera.next`），可以直接覆盖 R12，也能与 [R11 旧版](https://github.com/ELYSIAISLOVE/WorkWatermarkCamera/releases/tag/v1.0.2-r11) 并存，不需要卸载旧版。两者的设置、相册记录、项目和草稿不会自动迁移；已保存到系统相册的照片可在新版重新选择。Debug 使用单独的应用标识。GitHub Actions 里的 Debug 包主要用于开发验证，不是公开安装入口。
 
 ## 快速上手
 
