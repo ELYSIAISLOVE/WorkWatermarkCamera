@@ -1,0 +1,103 @@
+name: Android signed release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-signed-release
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: v1.0.2-r12
+  RELEASE_APK: WorkWatermarkCamera-v1.0.2-r12.apk
+
+jobs:
+  verify-and-sign:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
+      - name: Unit tests and Lint
+        run: ./gradlew --no-daemon --console=plain :app:testDebugUnitTest :app:lintDebug
+      - name: Build and verify signed APK
+        env:
+          KEYSTORE_B64: ${{ secrets.WORKCAMERA_NEXT_KEYSTORE_B64 }}
+          WORKCAMERA_KEYSTORE_PASSWORD: ${{ secrets.WORKCAMERA_NEXT_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${KEYSTORE_B64:?Signing keystore secret is absent}"
+          : "${WORKCAMERA_KEYSTORE_PASSWORD:?Signing password secret is absent}"
+          export WORKCAMERA_KEYSTORE_PATH="$(mktemp -p "$RUNNER_TEMP" workcamera-next.XXXXXXXX.p12)"
+          trap 'rm -f "$WORKCAMERA_KEYSTORE_PATH"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$WORKCAMERA_KEYSTORE_PATH"
+          unset KEYSTORE_B64
+          export WORKCAMERA_KEY_ALIAS=workcamera-next
+          export WORKCAMERA_KEY_PASSWORD="$WORKCAMERA_KEYSTORE_PASSWORD"
+          ./gradlew --no-daemon --console=plain :app:assembleRelease
+          unset WORKCAMERA_KEYSTORE_PASSWORD WORKCAMERA_KEY_PASSWORD
+          SDK_TOOLS="$ANDROID_HOME/build-tools/34.0.0"
+          mkdir -p release-artifacts
+          install -m 644 app/build/outputs/apk/release/app-release.apk "release-artifacts/$RELEASE_APK"
+          cert=$("$SDK_TOOLS/apksigner" verify --print-certs "release-artifacts/$RELEASE_APK" | awk '/^Signer #1 certificate SHA-256 digest: / {print $NF}')
+          test "$cert" = 9ae097755edc67e21cac3325044e8d1e939bd38f46378b337d29c9d9d7e82f70
+          badging=$("$SDK_TOOLS/aapt" dump badging "release-artifacts/$RELEASE_APK")
+          grep -q "^package: name='com.watermark.camera.next' versionCode='112' versionName='1.0.2'" <<< "$badging"
+          grep -q "^sdkVersion:'24'" <<< "$badging"
+          ! grep -q '^application-debuggable' <<< "$badging"
+          cd release-artifacts
+          sha256sum "$RELEASE_APK" > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-r12
+          path: release-artifacts/
+          retention-days: 14
+          if-no-files-found: error
+  publish:
+    needs: verify-and-sign
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: docs
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-r12
+          path: release-artifacts
+      - name: Publish verified APK and keep R11
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd release-artifacts
+          sha256sum -c SHA256SUMS.txt
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "::error::Release already exists; refusing to replace it."
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" "$RELEASE_APK" SHA256SUMS.txt \
+            --draft --target "$GITHUB_SHA" --title '水印相机 v1.0.2 · 修订 12（可与旧版并存）' \
+            --notes-file ../docs/R12_RELEASE.md
+          expected_size=$(stat -c '%s' "$RELEASE_APK")
+          gh release view "$RELEASE_TAG" --json assets | jq --arg apk "$RELEASE_APK" --argjson size "$expected_size" \
+            -e '(.assets | length == 2) and any(.assets[]; .name == $apk and .size == $size) and any(.assets[]; .name == "SHA256SUMS.txt" and .size > 0)'
+          gh release edit "$RELEASE_TAG" --draft=false --latest

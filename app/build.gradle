@@ -12,7 +12,7 @@ android {
 
     defaultConfig {
         // manifestPlaceholders += [AMAP_API_KEY:"YOUR_KEY"]
-        applicationId "com.watermark.camera"
+        applicationId "com.watermark.camera.next"
         // Public HTTPS directory of versioned ODbL data, no application secrets.
         def poiOrigin = providers.gradleProperty("offlinePoiOrigin").orElse("").get()
         if (poiOrigin && !(poiOrigin ==~ /https:\/\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:\/[A-Za-z0-9._~\/-]+)?/)) {

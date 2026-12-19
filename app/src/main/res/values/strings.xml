@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">水印相机</string>
+    <string name="app_name">水印相机·新版</string>
 
     <!-- ===== 相机页 ===== -->
     <string name="save_failed">保存失败，请检查存储空间</string>
