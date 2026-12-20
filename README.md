@@ -112,4 +112,6 @@ keytool -genkeypair -keystore release.jks -alias workcamera \
 
 ## 许可
 
-见 [LICENSE](LICENSE)。
+本仓库 `main` 分支中由本项目持有版权、且有权重新授权的内容采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。这是源码公开许可，不是 OSI 定义的开源许可。
+
+第三方代码、字体和数据仍适用各自原许可证；例如 Noto Sans SC 字体采用 SIL OFL 1.1，OpenStreetMap 派生的离线地点数据采用 ODbL 1.0。此前按 MIT 授权发布的版本不受本次变更影响。
